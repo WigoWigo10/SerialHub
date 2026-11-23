@@ -1,3 +1,4 @@
+#[cfg(windows)]
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -6,6 +7,7 @@ use std::time::{Duration, Instant};
 use sysinfo::{CpuRefreshKind, MemoryRefreshKind, Networks, RefreshKind, System};
 use tauri::{Emitter, Manager};
 
+#[cfg(windows)]
 #[allow(non_camel_case_types)]
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]
@@ -13,6 +15,7 @@ struct Win32_VideoController {
     name: String,
 }
 
+#[cfg(windows)]
 #[allow(non_camel_case_types)]
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]
@@ -21,6 +24,7 @@ struct Win32_PhysicalMemory {
     smbios_memory_type: u32,
 }
 
+#[cfg(windows)]
 #[allow(non_camel_case_types)]
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]

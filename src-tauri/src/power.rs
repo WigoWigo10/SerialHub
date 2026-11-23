@@ -61,7 +61,13 @@ pub fn read_status() -> Option<PowerStatus> {
     Some(decode(status))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(target_os = "linux")]
+pub use linux::read_status;
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn read_status() -> Option<PowerStatus> {
     None
 }

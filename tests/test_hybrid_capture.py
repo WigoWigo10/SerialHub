@@ -59,18 +59,24 @@ class HybridCaptureTest(unittest.TestCase):
             result = capture.receive(port, provision, frames, diagnostics)
         return result, port, frames, diagnostics.getvalue()
 
-    def test_waits_for_drain_after_serial_done_and_records_publish_failure(self):
+    def test_waits_for_drain_after_serial_done_and_preserves_mqtt_diagnostics(self):
         diagnostic = b"# DIAG 32700000 MQTT_PUBLISH_FAILED -3 0\n"
+        stats = (
+            b"# DIAG 32710000 MQTT_QUEUE_PEAK 1 -1\n"
+            b"# DIAG 32710000 MQTT_PUBLISH_ATTEMPTS 1 -1\n"
+            b"# DIAG 32710000 MQTT_PUBLISH_MAX_US 2700000 0\n"
+        )
         drain = b"# MQTT_DRAINED abcd 0 1\n"
         result, port, frames, log = self.receive([
             (0, START + TRACKING + FRAME[:15]),
             (0, FRAME[15:] + b"\r\n" + DONE),
-            (12, diagnostic + drain),
+            (12, diagnostic + stats[:24]),
+            (0, stats[24:] + drain),
         ])
         self.assertEqual(result, capture.RunResult("abcd", 1, 0, "drained", 0, 1))
         self.assertEqual(port.writes, [b"test-config\n", b"START\n"])
         self.assertEqual([wire for _, wire in frames], [FRAME])
-        self.assertEqual(log, START + TRACKING + DONE + diagnostic + drain)
+        self.assertEqual(log, START + TRACKING + DONE + diagnostic + stats + drain)
 
     def test_missing_marker_returns_partial_result_after_deadline(self):
         result, _, frames, log = self.receive([(0, START + TRACKING + FRAME + b"\n" + DONE)])

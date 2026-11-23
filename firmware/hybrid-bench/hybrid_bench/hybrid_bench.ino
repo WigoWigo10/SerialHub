@@ -10,6 +10,8 @@ constexpr uint32_t kBaud = 921600;
 constexpr uint32_t kCount = 600;
 constexpr int64_t kPeriodUs = 50000;
 constexpr int64_t kRssiPeriodUs = 5000000;
+constexpr int64_t kStatsPeriodUs = 5000000;
+constexpr uint32_t kOutboundCapacity = 32;
 constexpr char kTopic[] = "serialhub/bench/events";
 
 struct Frame {
@@ -24,6 +26,12 @@ struct Diagnostic {
   int32_t sequence;
 };
 
+struct PublishWindow {
+  uint32_t attempts = 0;
+  int32_t maxUs = 0;
+  int32_t slowestSequence = -1;
+};
+
 struct NetworkConfig {
   char ssid[33];
   char password[65];
@@ -36,6 +44,8 @@ struct NetworkConfig {
 NetworkConfig network{};
 QueueHandle_t outbound;
 QueueHandle_t diagnostics;
+portMUX_TYPE publishWindowLock = portMUX_INITIALIZER_UNLOCKED;
+PublishWindow publishWindow;
 std::atomic<bool> mqttReady{false};
 std::atomic<uint32_t> published{0};
 std::atomic<uint32_t> publishFailures{0};
@@ -50,10 +60,48 @@ uint32_t skippedQueue = 0;
 bool sendMqtt = false;
 bool awaitingDrain = false;
 int64_t nextEventUs = 0;
+int64_t nextStatsUs = 0;
+uint32_t queuePeak = 0;
+
+int32_t elapsedUs(int64_t startUs, int64_t endUs) {
+  const int64_t duration = endUs - startUs;
+  return duration > INT32_MAX ? INT32_MAX : static_cast<int32_t>(duration);
+}
 
 void recordDiagnostic(const char *kind, int32_t value = 0, int32_t seq = -1) {
   const Diagnostic diagnostic{kind, esp_timer_get_time(), value, seq};
   if (xQueueSend(diagnostics, &diagnostic, 0) != pdPASS) ++diagnosticDrops;
+}
+
+void printDiagnostic(const Diagnostic &entry) {
+  Serial0.printf("# DIAG %lld %s %ld %ld\n", static_cast<long long>(entry.timeUs),
+                 entry.kind, static_cast<long>(entry.value),
+                 static_cast<long>(entry.sequence));
+}
+
+void recordPublish(int32_t duration, uint32_t seq) {
+  portENTER_CRITICAL(&publishWindowLock);
+  if (publishWindow.attempts == 0 || duration > publishWindow.maxUs) {
+    publishWindow.maxUs = duration;
+    publishWindow.slowestSequence = static_cast<int32_t>(seq);
+  }
+  ++publishWindow.attempts;
+  portEXIT_CRITICAL(&publishWindowLock);
+}
+
+void writeMqttStats(int64_t now) {
+  portENTER_CRITICAL(&publishWindowLock);
+  const PublishWindow window = publishWindow;
+  publishWindow = {};
+  portEXIT_CRITICAL(&publishWindowLock);
+
+  printDiagnostic({"MQTT_QUEUE_PEAK", now, static_cast<int32_t>(queuePeak), -1});
+  printDiagnostic({"MQTT_PUBLISH_ATTEMPTS", now, static_cast<int32_t>(window.attempts), -1});
+  if (window.attempts != 0) {
+    printDiagnostic({"MQTT_PUBLISH_MAX_US", now, window.maxUs, window.slowestSequence});
+  }
+  queuePeak = uxQueueMessagesWaiting(outbound);
+  nextStatsUs = now + kStatsPeriodUs;
 }
 
 void wifiEvent(arduino_event_id_t event, arduino_event_info_t info) {
@@ -71,9 +119,7 @@ void writeDiagnostics() {
   Diagnostic diagnostic{};
   // Bound UART work per iteration even during a burst of network events.
   for (int i = 0; i < 8 && xQueueReceive(diagnostics, &diagnostic, 0) == pdPASS; ++i) {
-    Serial0.printf("# DIAG %lld %s %ld %ld\n", static_cast<long long>(diagnostic.timeUs),
-                   diagnostic.kind, static_cast<long>(diagnostic.value),
-                   static_cast<long>(diagnostic.sequence));
+    printDiagnostic(diagnostic);
   }
   static uint32_t reportedDrops = 0;
   const uint32_t drops = diagnosticDrops.load();
@@ -96,9 +142,16 @@ void publishTask(void *) {
            static_cast<unsigned long>(esp_random()));
   int64_t retryAt = 0;
   int64_t nextRssi = 0;
+  int64_t offlineSince = 0;
+  auto markOffline = [&](const char *kind) {
+    if (mqttReady.exchange(false)) {
+      offlineSince = esp_timer_get_time();
+      recordDiagnostic(kind, mqtt.state());
+    }
+  };
   for (;;) {
     if (WiFi.status() != WL_CONNECTED) {
-      if (mqttReady.exchange(false)) recordDiagnostic("MQTT_DOWN_WIFI", mqtt.state());
+      markOffline("MQTT_DOWN_WIFI");
       if (socket.connected()) socket.stop();
       nextRssi = 0;
       delay(50);
@@ -110,23 +163,41 @@ void publishTask(void *) {
       nextRssi = now + kRssiPeriodUs;
     }
     if (!mqtt.connected()) {
-      if (mqttReady.exchange(false)) recordDiagnostic("MQTT_DOWN", mqtt.state());
+      markOffline("MQTT_DOWN");
       if (now >= retryAt) {
+        const int64_t connectStart = esp_timer_get_time();
         const bool connected = network.mqttUser[0]
             ? mqtt.connect(clientId, network.mqttUser, network.mqttPassword)
             : mqtt.connect(clientId);
+        const int64_t connectEnd = esp_timer_get_time();
+        recordDiagnostic("MQTT_CONNECT_US", elapsedUs(connectStart, connectEnd));
         if (connected) socket.setNoDelay(true);
         recordDiagnostic(connected ? "MQTT_UP" : "MQTT_CONNECT_FAILED", mqtt.state());
+        if (connected && offlineSince != 0) {
+          recordDiagnostic("MQTT_OFFLINE_US", elapsedUs(offlineSince, connectEnd));
+          offlineSince = 0;
+        }
         retryAt = esp_timer_get_time() + 2000000;
       }
       delay(10);
       continue;
     }
+    const int64_t loopStart = esp_timer_get_time();
     const bool ready = mqtt.loop();
-    if (mqttReady.exchange(ready) && !ready) recordDiagnostic("MQTT_DOWN", mqtt.state());
+    const int32_t loopUs = elapsedUs(loopStart, esp_timer_get_time());
+    if (loopUs >= kPeriodUs) recordDiagnostic("MQTT_LOOP_SLOW_US", loopUs);
+    if (ready) mqttReady.store(true);
+    else markOffline("MQTT_DOWN");
     Frame frame{};
     if (ready && xQueueReceive(outbound, &frame, pdMS_TO_TICKS(10))) {
-      if (mqtt.publish(kTopic, frame.json, false)) {
+      const int64_t publishStart = esp_timer_get_time();
+      const bool accepted = mqtt.publish(kTopic, frame.json, false);
+      const int32_t publishUs = elapsedUs(publishStart, esp_timer_get_time());
+      recordPublish(publishUs, frame.sequence);
+      if (publishUs >= kPeriodUs) {
+        recordDiagnostic("MQTT_PUBLISH_SLOW_US", publishUs, frame.sequence);
+      }
+      if (accepted) {
         ++published;
       } else {
         recordDiagnostic("MQTT_PUBLISH_FAILED", mqtt.state(), frame.sequence);
@@ -194,6 +265,8 @@ void beginRun(bool hybrid) {
   publishFailures.store(0);
   sendMqtt = hybrid;
   nextEventUs = esp_timer_get_time();
+  nextStatsUs = nextEventUs + kStatsPeriodUs;
+  queuePeak = 0;
   Serial0.printf("# STARTED %08lx %lu\n", static_cast<unsigned long>(runId),
                  static_cast<unsigned long>(kCount));
   if (hybrid) Serial0.printf("# MQTT_TRACKING %08lx\n", static_cast<unsigned long>(runId));
@@ -223,7 +296,7 @@ void readCommands() {
 
 void setup() {
   Serial0.begin(kBaud, SERIAL_8N1);
-  outbound = xQueueCreate(32, sizeof(Frame));
+  outbound = xQueueCreate(kOutboundCapacity, sizeof(Frame));
   diagnostics = xQueueCreate(32, sizeof(Diagnostic));
   if (!outbound || !diagnostics) {
     Serial0.println("# QUEUE_FAILED");
@@ -247,7 +320,14 @@ void loop() {
              static_cast<unsigned long>(runId), static_cast<unsigned long>(sequence),
              static_cast<long long>(now));
     Serial0.println(frame.json);
-    if (sendMqtt && xQueueSend(outbound, &frame, 0) != pdPASS) ++skippedQueue;
+    if (sendMqtt) {
+      const bool queued = xQueueSend(outbound, &frame, 0) == pdPASS;
+      const uint32_t depth = queued ? uxQueueMessagesWaiting(outbound) : kOutboundCapacity;
+      if (depth > queuePeak) queuePeak = depth;
+      if (!queued && ++skippedQueue == 1) {
+        recordDiagnostic("MQTT_QUEUE_FULL", static_cast<int32_t>(depth), sequence);
+      }
+    }
     ++sequence;
     const int64_t following = nextEventUs + kPeriodUs;
     nextEventUs = following > now ? following : now + kPeriodUs;
@@ -260,8 +340,12 @@ void loop() {
   const uint32_t sent = published.load();
   const uint32_t failed = publishFailures.load();
   writeDiagnostics();
-  if (awaitingDrain && sent + failed + skippedQueue == kCount &&
-      uxQueueMessagesWaiting(diagnostics) == 0) {
+  const bool drained = awaitingDrain && sent + failed + skippedQueue == kCount &&
+      uxQueueMessagesWaiting(diagnostics) == 0;
+  if (sendMqtt && (sequence < kCount || awaitingDrain) && (drained || now >= nextStatsUs)) {
+    writeMqttStats(esp_timer_get_time());
+  }
+  if (drained) {
     Serial0.printf("# MQTT_DRAINED %08lx %lu %lu\n", static_cast<unsigned long>(runId),
                    static_cast<unsigned long>(sent), static_cast<unsigned long>(failed));
     awaitingDrain = false;

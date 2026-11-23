@@ -73,3 +73,68 @@ No Windows, o firmware encontrado na COM58 entregou 600 eventos no modo Serial e
 O firmware atual deste diretório foi compilado com Arduino ESP32 3.3.7 e PubSubClient 2.8. A gravação na ESP32-C6 foi validada por hash pelo esptool. Em uma nova rodada com Mosquitto temporário autenticado, chegaram 600 eventos Serial e 138 MQTT, todos os pares idênticos. A placa informou 460 descartes na fila e duas falhas de publicação. O diagnóstico registrou falhas de reconexão MQTT mesmo com RSSI entre −45 e −48 dBm durante parte do ensaio.
 
 O executável Windows de release do SerialHub gravou uma rodada de 600 eventos somente Serial e outra de 600 eventos híbridos na mesma captura. Na rodada híbrida, o arquivo MQTT registrou 220 eventos, todos pareados byte a byte, com zero descartes nas filas de captura da aplicação. A placa informou 376 descartes, 222 escritas aceitas e duas falhas de publicação. O analisador exibiu o campo `seq` e reteve as 300 amostras mais recentes. O CSV teve 199 amostras. A mediana da diferença de chegada dos pares da aplicação foi 33,02 ms e o p95 foi 19,84 s. As janelas foram feitas na mesma bancada e a sessão MQTT da placa continuou instável. Os arquivos brutos ficaram fora do Git.
+
+
+## Comparação de duas redes de bancada em 23/11/2026
+
+O teste no Windows manteve a ESP32-C6 da COM58, o firmware já gravado, os 600 eventos a 20 Hz e o mesmo Mosquitto temporário com MQTT/TCP autenticado em QoS 0. O broker escutou no IPv4 do PC em cada rede, na porta 21883. A placa foi reiniciada entre as rodadas. O coletor de referência foi `python -B firmware/hybrid-bench/capture.py --port COM58 --config <configuração local> --output <pasta do ensaio>`. O log do broker confirmou a assinatura local e permitiu contar as publicações da placa recebidas e encaminhadas ao coletor.
+
+| Rede e rodada | Serial | MQTT no broker | MQTT no coletor | Descartes na fila da ESP | Falhas de publicação |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original, tentativa inicial | Ensaio não iniciou | 0 | 0 | — | — |
+| Original, `db08cf77` | 600 | 85 | 85 | 512 | 3 |
+| Segunda, `a048a13f` | 600 | 121 | 121 | 477 | 2 |
+| Segunda, `1caadd11` | 600 | 600 | 600 | 0 | 0 |
+
+Na tentativa inicial, a ESP obteve IP por Wi-Fi, mas reportou falhas de conexão MQTT antes de começar a emitir os 600 eventos. Nas outras rodadas, todos os payloads pareados pelo coletor coincidiram byte a byte. Nas duas rodadas incompletas, uma desconexão MQTT precedeu os descartes na fila da placa. O firmware não registrou quedas do Wi-Fi nessas rodadas, com RSSI observado entre −50 e −42 dBm na rede original e entre −49 e −46 dBm na segunda. A segunda rede também completou uma rodada com RSSI entre −55 e −47 dBm. As contagens localizam as perdas observadas antes da recepção no broker. A amostra ainda não determina a causa das desconexões nem estabelece a confiabilidade de cada rede.
+
+Uma rodada adicional na segunda rede, `17b1597b`, usou o REC MQTT do executável Tauri de release em paralelo com o coletor de referência. O Serial recebeu 600 eventos. A fila da placa descartou 60, e o broker recebeu 540 e encaminhou os mesmos 540 a cada assinante. O `mqtt.jsonl` do SerialHub registrou os 540 eventos do ensaio com timestamp, tópico, QoS 0 e bytes do payload, sem descartes na fila de captura. O painel reteve os 500 mais recentes e contabilizou 40 remoções do histórico. Antes de encerrar a captura, o arquivo ainda aparecia com 0 bytes. O conteúdo foi verificado após o encerramento pelo REC. As evidências brutas e as configurações das redes ficaram fora do Git.
+
+## Medição da fila e das chamadas MQTT
+
+O firmware registra no `diagnostics.log` as medições abaixo. O formato dos eventos JSON e dos marcadores `# DONE` e `# MQTT_DRAINED` permanece o mesmo.
+
+| Diagnóstico | Medição |
+| --- | --- |
+| `MQTT_QUEUE_PEAK` | Maior profundidade observada na fila de 32 posições, por janela de aproximadamente cinco segundos. A leitura após cada enfileiramento pode ocorrer depois de um consumo concorrente. Um descarte confirma fila cheia. |
+| `MQTT_QUEUE_FULL` | Primeiro descarte de cada ensaio e sua sequência. |
+| `MQTT_PUBLISH_ATTEMPTS` e `MQTT_PUBLISH_MAX_US` | Quantidade de chamadas de `publish()` concluídas na janela e duração máxima em microssegundos, com a sequência da chamada mais lenta. A última janela é registrada antes de `# MQTT_DRAINED`. |
+| `MQTT_PUBLISH_SLOW_US` e `MQTT_LOOP_SLOW_US` | Chamadas de `publish()` ou `mqtt.loop()` que levaram pelo menos 50 ms, o intervalo de emissão. Uma publicação lenta inclui a sequência. |
+| `MQTT_CONNECT_US` | Duração de cada chamada de `connect()`, inclusive falhas. O resultado aparece no diagnóstico de conexão seguinte. |
+| `MQTT_OFFLINE_US` | Intervalo entre detectar a queda da sessão MQTT e concluir a reconexão. Inclui as tentativas e a espera entre elas. |
+
+Para ordenar os eventos, use o timestamp monotônico do diagnóstico. Para estimar o início de uma chamada lenta, subtraia a duração do timestamp que indica seu término. A medição de `publish()` cobre o trabalho local da chamada em QoS 0. Use o log do Mosquitto para confirmar a recepção.
+
+### Verificação na ESP32-C6 em 23/11/2026
+
+O firmware instrumentado compilou com Arduino ESP32 3.3.7 e PubSubClient 2.8. O esptool verificou a gravação por hash na COM58. No Windows, foram feitas duas rodadas na segunda rede com o mesmo Mosquitto e os mesmos 600 eventos a 20 Hz. O coletor recebeu 600 eventos Serial em cada rodada. Todos os payloads recebidos por MQTT coincidiram byte a byte com a Serial.
+
+| Ensaio | MQTT recebido no broker e no coletor | Pico observado da fila | Descartes na fila | Maior duração de `publish()` |
+| --- | ---: | ---: | ---: | ---: |
+| `71f39e2c` | 413/600 | 32 | 178 | 10,010 s |
+| `ee3d4d93` | 600/600 | 1 | 0 | 2,645 ms |
+
+Na primeira rodada, a publicação da sequência 388 levou 10,010 s e falhou. A fila encheu cerca de 1,65 s após o início dessa chamada. Houve três falhas de publicação, e `mqtt.loop()` também levou cerca de 10 s em uma chamada. A ESP detectou a queda MQTT cerca de 38,4 s após o primeiro descarte e reconectou em 257 ms. O firmware registrou 419 escritas aceitas, das quais 413 apareceram no broker. A placa não registrou queda de Wi-Fi ou perda de diagnósticos.
+
+O código de `NetworkClient::write()` no Arduino ESP32 3.3.7 faz até dez esperas consecutivas de um segundo sem progresso de escrita, o que é compatível com as durações observadas. O ensaio não determina por que o socket deixou de aceitar escritas. Os cinco testes de `python -B -m unittest discover -s tests -p test_hybrid_capture.py` passaram, incluindo a preservação dos diagnósticos quando chegam divididos entre leituras da Serial.
+
+### Comparação com a ESP32-S3 na COM61 em 23/11/2026
+
+O esptool confirmou uma ESP32-S3 com 16 MB de flash quad na COM61 e verificou a gravação por hash. O mesmo código-fonte foi compilado para a S3 com Arduino ESP32 3.3.7 e PubSubClient 2.8. No Windows, a S3 usou a ponte UART a 921600 baud, a mesma rede de bancada, o mesmo Mosquitto temporário autenticado e 600 eventos a 20 Hz por rodada, em QoS 0. O coletor de referência comparou MQTT e Serial byte a byte.
+
+```powershell
+$board = 'esp32:esp32:esp32s3:FlashSize=16M,FlashMode=dio,CDCOnBoot=default,UploadSpeed=230400'
+$build = Join-Path $env:TEMP ('serialhub-hybrid-s3-' + [guid]::NewGuid())
+arduino-cli compile -b $board --build-path $build firmware/hybrid-bench/hybrid_bench
+arduino-cli upload -b $board --input-dir $build -p COM61 firmware/hybrid-bench/hybrid_bench
+```
+
+| Ensaio | Serial | MQTT no broker e coletor | Pico observado da fila | Maior duração de `publish()` |
+| --- | ---: | ---: | ---: | ---: |
+| `442edd36` | 600 | 600 | 1 | 2,812 ms |
+| `898fe075` | 600 | 600 | 1 | 3,003 ms |
+| `a90a5ac5` | 600 | 600 | 5 | 255,879 ms |
+
+Os 1.800 pares coincidiram byte a byte. Não houve descartes na fila, falhas de publicação, perdas de diagnósticos ou desconexões durante as três rodadas. Antes do primeiro ensaio, uma tentativa de conexão demorou cerca de 1,5 s e falhou, e a placa conectou na tentativa seguinte. A terceira rodada registrou duas chamadas de publicação acima de 50 ms, sem saturar a fila.
+
+Nestas rodadas, a S3 completou três de três ensaios e a C6 completou um de dois com entrega integral no mesmo protocolo. A comparação usou uma placa de cada modelo, em momentos diferentes. Ela justifica usar a S3 como referência de bancada e mantém em aberto se os bloqueios da C6 dependem da placa, da pilha de rede ou das condições naquele momento. Os arquivos brutos ficaram fora do Git.

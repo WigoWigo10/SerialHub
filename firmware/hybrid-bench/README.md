@@ -138,3 +138,20 @@ arduino-cli upload -b $board --input-dir $build -p COM61 firmware/hybrid-bench/h
 Os 1.800 pares coincidiram byte a byte. Não houve descartes na fila, falhas de publicação, perdas de diagnósticos ou desconexões durante as três rodadas. Antes do primeiro ensaio, uma tentativa de conexão demorou cerca de 1,5 s e falhou, e a placa conectou na tentativa seguinte. A terceira rodada registrou duas chamadas de publicação acima de 50 ms, sem saturar a fila.
 
 Nestas rodadas, a S3 completou três de três ensaios e a C6 completou um de dois com entrega integral no mesmo protocolo. A comparação usou uma placa de cada modelo, em momentos diferentes. Ela justifica usar a S3 como referência de bancada e mantém em aberto se os bloqueios da C6 dependem da placa, da pilha de rede ou das condições naquele momento. Os arquivos brutos ficaram fora do Git.
+
+### Seis rodadas adicionais com a ESP32-S3 em 23/11/2026
+
+No Windows, a COM61 executou seis rodadas de 600 eventos a 20 Hz, com o firmware já gravado, o Mosquitto local autenticado e MQTT/TCP em QoS 0. A placa e a sessão do broker foram reiniciadas entre as rodadas. O coletor recebeu todos os 3.600 eventos pela Serial. O Mosquitto recebeu e encaminhou os mesmos 3.600 eventos pelo MQTT, todos iguais aos pares Serial byte a byte.
+
+| Ensaio | MQTT no broker e coletor | Pico observado da fila | Maior duração de `publish()` |
+| --- | ---: | ---: | ---: |
+| `93e45e26` | 600/600 | 2 | 130,253 ms |
+| `bc224c05` | 600/600 | 1 | 54,209 ms |
+| `64a17a3b` | 600/600 | 1 | 13,467 ms |
+| `2c3bdf3d` | 600/600 | 1 | 11,923 ms |
+| `8525708b` | 600/600 | 1 | 2,838 ms |
+| `c940fb7b` | 600/600 | 6 | 348,176 ms |
+
+Não houve descartes na fila, falhas de publicação ou desconexões durante a emissão e a drenagem. Antes da primeira rodada, houve uma falha de conexão MQTT seguida de sucesso. A duração de cada rodada foi de cerca de 30 segundos de emissão. A estabilidade de uma sessão contínua e a recuperação diante de uma interrupção do broker permanecem sem medição neste lote.
+
+Em separado, `python -B -m unittest discover -s tests` passou nos 18 testes e `cargo test --locked --manifest-path src-tauri/Cargo.toml bench_capture::tests` passou nos quatro testes unitários de captura. O harness `python -B scripts/mqtt_loopback.py --mosquitto <executável local>` passou no teste do backend que gravou 620 payloads binários em `mqtt.jsonl` e no teste de conexão, assinatura, entrega em QoS 1 e LWT por TLS, mTLS, WS e WSS. Esses testes do backend usaram um Mosquitto separado no loopback, sem a ESP e sem a GUI.

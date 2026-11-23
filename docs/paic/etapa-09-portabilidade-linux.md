@@ -26,3 +26,11 @@ python3 -B scripts/serial_integration.py pty --exe crates/serialhub-cli/target/d
 ```
 
 Na validação de 23/11/2026, os códigos foram 0, 130 e 0. Os bytes da recepção foram conferidos integralmente. Passaram também os 13 testes do harness Python nos dois sistemas, 55 testes do backend no Ubuntu e 54 no Windows. A leitura de telemetria Linux foi verificada diretamente e ainda precisa de conferência visual no Dashboard. A taxa da tela e o inventário detalhado de hardware Linux continuam pendentes.
+
+## ESP32-C6 de bancada no WSL2
+
+Em 23/11/2026, o adaptador WCH CH343 da ESP32-C6 foi repassado temporariamente do Windows ao Ubuntu via usbipd-win 5.3.0. O kernel do WSL associou o driver `cdc_acm` e criou `/dev/ttyACM0`. Foi concedido acesso temporário apenas a esse nó para executar o ensaio como usuário comum. Não foi instalado um driver Linux de terceiros.
+
+Um programa temporário vinculou o `serialhub-core` da cópia isolada no WSL e confirmou um único dispositivo USB com VID/PID `1a86:55d3` antes de abrir a porta. Ele escreveu `SERIAL` a 921600 baud, preservou os bytes recebidos e reabriu a mesma porta depois do ensaio. A validação encontrou os 600 registros de sequência 0 a 599 na ordem, sem lacunas nem duplicatas. Esse ensaio cobre o núcleo, o driver e a ESP via USB/IP. A conexão pela GUI no Linux, a instalação do AppImage e o teste USB em Linux nativo permanecem pendentes.
+
+Ao encerrar, a porta foi removida do Ubuntu. A COM58 voltou ao Windows, foi reaberta e retornou o marcador de prontidão do firmware após reset.

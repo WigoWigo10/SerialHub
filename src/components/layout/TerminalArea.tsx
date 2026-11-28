@@ -19,6 +19,7 @@ import { useLanguage } from "../../hooks/useLanguage";
 import { SerialPresentation, listenSafely } from "../../lib/serialPresentation";
 import toast from "react-hot-toast";
 import { SerialAnalyzer } from "../bench/SerialAnalyzer";
+import { SerialRecordButton } from "./SerialRecordButton";
 
 interface ZoomFeedback {
   visible: boolean;
@@ -306,21 +307,22 @@ export function TerminalArea() {
         onContextMenu={handleContextMenu}
     >
       
-      <div className="h-8 min-h-[32px] bg-slate-50/90 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between px-3 select-none backdrop-blur-sm z-10 transition-colors">
+      <div className="min-h-9 shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-200 bg-slate-50/90 px-3 py-1 select-none backdrop-blur-sm z-10 transition-colors dark:border-slate-800 dark:bg-slate-900/80">
         <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
             <TerminalIcon size={14} />
             <span className="text-xs font-bold tracking-wide">{t('terminal_header')}</span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <SerialRecordButton />
           <button type="button" aria-pressed={showAnalyzer} onClick={() => setShowAnalyzer(value => !value)}
             className="rounded px-2 py-1 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800">
             {t("serial_analyzer")}
           </button>
-          <div className={`flex items-center gap-1 text-xs font-bold transition-all duration-300 ${copyFeedback ? 'opacity-100 translate-y-0 text-emerald-500' : 'opacity-0 translate-y-2'}`}>
+          {copyFeedback && <div role="status" className="flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400">
             <Check size={12} />
             <span>{t('copied')}</span>
-          </div>
+          </div>}
 
           <div 
             onClick={() => !isSidebarOpen && setSidebarOpen(true)}

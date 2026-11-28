@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { BenchCaptureControls } from "../bench/BenchCaptureControls";
+import { Tooltip } from "../ui/Tooltip";
+import { HelpButton } from "../ui/HelpButton";
 import {
   Cloud,
   Wifi,
@@ -500,7 +502,6 @@ export function MqttPage() {
       className="flex flex-col h-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-4 gap-4 overflow-hidden relative"
       onClick={() => setShowProfiles(false)}
     >
-      <BenchCaptureControls mqttOnly />
       {/* HEADER (Conexão e Perfis) */}
       <div
         className={`flex flex-col bg-white dark:bg-slate-900 rounded-lg shadow-sm border transition-colors duration-300 relative z-20 ${
@@ -561,7 +562,15 @@ export function MqttPage() {
               </div>
             </div>
             <div className="flex min-w-0 flex-col gap-1">
-              <label htmlFor="mqtt-transport" className="text-xs font-bold uppercase text-slate-400">{t('mqtt_transport_caption')}</label>
+              <div className="flex h-4 items-center gap-1">
+                <label htmlFor="mqtt-transport" className="text-xs font-bold uppercase text-slate-400">{t('mqtt_transport_caption')}</label>
+                <HelpButton topic={t("mqtt_transport_label")} text={[
+                  { text: t("help_mqtt_transport") },
+                  { label: "TCP / WS", text: t("help_mqtt_plain"), tone: "warning" },
+                  { label: "TLS / WSS", text: t("help_mqtt_secure"), tone: "success" },
+                  { label: "WS / WSS", text: t("help_mqtt_websocket_path"), tone: "info" },
+                ]} />
+              </div>
               <div className="relative">
                 <Globe size={14} aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <select id="mqtt-transport" aria-label={t('mqtt_transport_label')} value={transport} disabled={isConnected || isConnecting}
@@ -620,14 +629,27 @@ export function MqttPage() {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <button onClick={openSecurityModal} disabled={isConnected || isConnecting} className={`h-[34px] w-[34px] shrink-0 flex items-center justify-center rounded border transition-colors ${hasSecurityConfig ? "bg-amber-50 border-amber-300 text-amber-600 dark:bg-amber-900/20 dark:border-amber-700 dark:text-amber-400" : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400"}`} title={hasSecurityConfig ? t('mqtt_tls_configured') : t('mqtt_tls_configure')}><Lock size={16} strokeWidth={hasSecurityConfig ? 2.5 : 2} /></button>
-              {/* Botão Caveira (LWT) */}
-              <button onClick={openLwtModal} disabled={isConnected || isConnecting} className={`h-[34px] w-[34px] shrink-0 flex items-center justify-center rounded border transition-colors ${hasLwtConfig ? "bg-purple-50 border-purple-300 text-purple-600 dark:bg-purple-900/20 dark:border-purple-700 dark:text-purple-400" : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400"}`} title={hasLwtConfig ? `${t('mqtt_lwt_active')} ${lwtTopic}` : t('mqtt_lwt_configure')}><Skull size={16} strokeWidth={hasLwtConfig ? 2.5 : 2} /></button>
+              <Tooltip text={t(hasSecurityConfig ? 'mqtt_tls_configured' : 'mqtt_tls_configure')} side="bottom">
+                <button type="button" onClick={openSecurityModal} disabled={isConnected || isConnecting} aria-label={t('mqtt_tls_configure')}
+                  className={`h-[34px] w-[34px] shrink-0 flex items-center justify-center rounded border transition-colors ${hasSecurityConfig ? "bg-amber-50 border-amber-300 text-amber-600 dark:bg-amber-900/20 dark:border-amber-700 dark:text-amber-400" : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400"}`}>
+                  <Lock size={16} strokeWidth={hasSecurityConfig ? 2.5 : 2} />
+                </button>
+              </Tooltip>
+              <Tooltip text={hasLwtConfig ? `${t('mqtt_lwt_active')} ${lwtTopic}` : t('mqtt_lwt_configure')} side="bottom">
+                <button type="button" onClick={openLwtModal} disabled={isConnected || isConnecting} aria-label={t('mqtt_lwt_configure')}
+                  className={`h-[34px] w-[34px] shrink-0 flex items-center justify-center rounded border transition-colors ${hasLwtConfig ? "bg-purple-50 border-purple-300 text-purple-600 dark:bg-purple-900/20 dark:border-purple-700 dark:text-purple-400" : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400"}`}>
+                  <Skull size={16} strokeWidth={hasLwtConfig ? 2.5 : 2} />
+                </button>
+              </Tooltip>
               <button onClick={handleConnectToggle} disabled={isConnecting} className={`justify-center flex-1 sm:flex-none px-6 py-1.5 h-[34px] rounded-lg font-bold text-sm flex items-center gap-2 whitespace-nowrap transition-all shadow-sm active:scale-95 ${isConnected ? "bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 dark:bg-red-900/20 dark:text-red-400 dark:border-red-900/50" : "bg-blue-600 text-white hover:bg-blue-700 hover:shadow-blue-500/25"}`}>{isConnected ? <WifiOff size={16} /> : <Wifi size={16} />}{isConnected ? t('mqtt_disconnect') : (isConnecting ? t('mqtt_connecting') : t('mqtt_connect'))}</button>
             </div>
           </div>
         </div>
       </div>
+
+      <section aria-label={t("capture_section")} className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
+        <BenchCaptureControls mqttOnly />
+      </section>
 
       <div className="flex flex-1 gap-4 min-h-0">
         
@@ -646,18 +668,20 @@ export function MqttPage() {
                 className="flex-1 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono outline-none"
                 placeholder={t('mqtt_ph_topic_hash')}
               />
-              <button
-                onClick={handleSubscribe}
-                disabled={!isConnected || monitor.phase !== 'live' || isAlreadySubscribed}
-                title={isAlreadySubscribed ? t('mqtt_warn_already_sub') : t('mqtt_tooltip_sub')}
-                className={`p-2 rounded border transition-all ${
-                  isAlreadySubscribed
-                    ? "bg-green-100 text-green-600 border-green-200 dark:bg-green-900/20 dark:text-green-400 dark:border-green-900/50 cursor-default"
-                    : "bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-400 dark:border-blue-800 dark:hover:bg-blue-900/40"
-                } disabled:opacity-50`}
-              >
-                {isAlreadySubscribed ? <Check size={16} /> : <Play size={16} />}
-              </button>
+              <Tooltip text={isAlreadySubscribed ? t('mqtt_warn_already_sub') : t('mqtt_tooltip_sub')}>
+                <button
+                  onClick={handleSubscribe}
+                  disabled={!isConnected || monitor.phase !== 'live' || isAlreadySubscribed}
+                  aria-label={isAlreadySubscribed ? t('mqtt_warn_already_sub') : t('mqtt_tooltip_sub')}
+                  className={`p-2 rounded border transition-all ${
+                    isAlreadySubscribed
+                      ? "bg-green-100 text-green-600 border-green-200 dark:bg-green-900/20 dark:text-green-400 dark:border-green-900/50 cursor-default"
+                      : "bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-400 dark:border-blue-800 dark:hover:bg-blue-900/40"
+                  } disabled:opacity-50`}
+                >
+                  {isAlreadySubscribed ? <Check size={16} /> : <Play size={16} />}
+                </button>
+              </Tooltip>
             </div>
             
             {/* Lista de Tags Ativas */}
@@ -741,37 +765,43 @@ export function MqttPage() {
               <div className="flex items-center gap-2">
                 {/* Toggle HEX / TXT */}
                 <div className="flex bg-slate-200 dark:bg-slate-800 rounded-lg p-0.5 border border-slate-300 dark:border-slate-700">
-                  <button
-                    onClick={() => setViewMode("ASCII")}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1 transition-all ${
-                      viewMode === "ASCII"
-                        ? "bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm"
-                        : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
-                    }`}
-                    title={t('mqtt_tooltip_view_txt')}
-                  >
-                    <FileText size={10} /> TXT
-                  </button>
-                  <button
-                    onClick={() => setViewMode("HEX")}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1 transition-all ${
-                      viewMode === "HEX"
-                        ? "bg-white dark:bg-slate-700 text-purple-600 dark:text-purple-400 shadow-sm"
-                        : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
-                    }`}
-                    title={t('mqtt_tooltip_view_hex')}
-                  >
-                    <Binary size={10} /> HEX
-                  </button>
+                  <Tooltip text={t('mqtt_tooltip_view_txt')}>
+                    <button
+                      onClick={() => setViewMode("ASCII")}
+                      aria-pressed={viewMode === "ASCII"}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1 transition-all ${
+                        viewMode === "ASCII"
+                          ? "bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm"
+                          : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                      }`}
+                    >
+                      <FileText size={10} /> TXT
+                    </button>
+                  </Tooltip>
+                  <Tooltip text={t('mqtt_tooltip_view_hex')}>
+                    <button
+                      onClick={() => setViewMode("HEX")}
+                      aria-pressed={viewMode === "HEX"}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1 transition-all ${
+                        viewMode === "HEX"
+                          ? "bg-white dark:bg-slate-700 text-purple-600 dark:text-purple-400 shadow-sm"
+                          : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                      }`}
+                    >
+                      <Binary size={10} /> HEX
+                    </button>
+                  </Tooltip>
                 </div>
 
-                <button
-                  onClick={() => useMqttSessionStore.getState().clearMessages()}
-                  className="p-1.5 hover:bg-red-100 text-slate-400 hover:text-red-500 rounded transition-colors"
-                  title={t('mqtt_tooltip_clear_history')}
-                >
-                  <Trash2 size={14} />
-                </button>
+                <Tooltip text={t('mqtt_tooltip_clear_history')}>
+                  <button
+                    onClick={() => useMqttSessionStore.getState().clearMessages()}
+                    className="p-1.5 hover:bg-red-100 text-slate-400 hover:text-red-500 rounded transition-colors"
+                    aria-label={t('mqtt_tooltip_clear_history')}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </Tooltip>
               </div>
             </div>
 

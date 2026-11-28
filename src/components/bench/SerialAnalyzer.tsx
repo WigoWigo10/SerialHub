@@ -4,6 +4,7 @@ import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "rec
 import { useLanguage } from "../../hooks/useLanguage";
 import { SerialAnalyzerBuffer } from "../../lib/serialAnalyzer";
 import { listenSafely } from "../../lib/serialPresentation";
+import { HelpButton } from "../ui/HelpButton";
 
 export function SerialAnalyzer() {
   const { t } = useLanguage();
@@ -52,6 +53,10 @@ export function SerialAnalyzer() {
             {fields.map(name => <option key={name} value={name}>{name}</option>)}
           </select>
         </label>
+        <HelpButton topic={t("serial_analyzer")} text={[
+          { text: t("help_serial_analyzer") },
+          { label: t("help_analyzer_formats"), text: t("help_serial_analyzer_example"), tone: "info" },
+        ]} />
         <span className="text-slate-600 dark:text-slate-400">{t("analyzer_samples")} {samples.length}
           {!!snapshot?.overlong && ` · ${t("analyzer_overlong")} ${snapshot.overlong}`}
         </span>

@@ -30,7 +30,10 @@ const ast = ts.createSourceFile('Sidebar.tsx', source, ts.ScriptTarget.Latest, t
 const functions = ast.statements.filter(node => ts.isFunctionDeclaration(node) && ['portIcon', 'PortButton'].includes(node.name?.text));
 assert.equal(functions.length, 2);
 const icons = Object.fromEntries(['Usb', 'Bluetooth', 'Cpu', 'HelpCircle'].map(name => [name, () => React.createElement('i', { 'data-icon': name })]));
-const context = vm.createContext({ React, ...icons, serialPortPresentation });
+const Tooltip = ({ text, children }) => React.cloneElement(children, {
+  'data-fixture-tooltip': text.map(row => [row.label, row.text].filter(Boolean).join(': ')).join('\n'),
+});
+const context = vm.createContext({ React, ...icons, serialPortPresentation, Tooltip });
 vm.runInContext(compile(functions.map(node => node.getText(ast)).join('\n')), context);
 const PortButton = vm.runInContext('PortButton', context);
 const translator = locale => key => translations[locale][key] ?? key;
@@ -114,16 +117,22 @@ test('connected USB device keeps its identification and retains original metadat
     manufacturer: 'wch.cn', product: 'USB-Enhanced-SERIAL CH343 (COM58)',
   });
   const t = translator('pt-BR');
-  const { description, tooltip } = serialPortPresentation(port, t);
+  const { description, tooltip, tooltipDetails } = serialPortPresentation(port, t);
   assert.equal(description, 'USB · WCH CH343');
   assert.match(tooltip, /Fabricante: wch\.cn/);
   assert.match(tooltip, /USB-Enhanced-SERIAL CH343 \(COM58\)/);
   assert.match(tooltip, /VID: 1a86\nPID: 55d3/);
+  assert.deepEqual(tooltipDetails.slice(2, 4), [
+    { label: 'VID', text: '1a86' },
+    { label: 'PID', text: '55d3' },
+  ]);
   const markup = renderToStaticMarkup(React.createElement(PortButton, {
     port, activePort: port.port_name, onConnect: () => {}, t,
   }));
   assert.match(markup, /CONECTADO/);
   assert.match(markup, /USB · WCH CH343/);
+  assert.match(markup, /data-fixture-tooltip="[^"]*Fabricante: wch\.cn/);
+  assert.doesNotMatch(markup, /\btitle=/);
   assert.equal(port.manufacturer, 'wch.cn');
 });
 

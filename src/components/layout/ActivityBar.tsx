@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useSettingsStore, ActivityMode } from "../../stores/settingsStore";
 import { useLanguage } from "../../hooks/useLanguage";
+import { Tooltip } from "../ui/Tooltip";
 
 export function ActivityBar() {
   const { activityMode, setActivityMode, toggleSidebar } = useSettingsStore(
@@ -72,49 +73,54 @@ export function ActivityBar() {
     duration-300">
       
       {buttons.map((btn) => (
-        <button
-          key={btn.id}
-          onClick={() => handleModeClick(btn.id)}
-          title={btn.title}
-          className={`
-            p-2 
-            rounded-lg 
-            transition-all 
-            relative 
-            group
+        <Tooltip key={btn.id} text={btn.title} side="right">
+          <button
+            onClick={() => handleModeClick(btn.id)}
+            aria-label={btn.title}
+            aria-current={activityMode === btn.id ? "page" : undefined}
+            className={`
+              p-2
+              rounded-lg
+              transition-all
+              relative
+              group
 
-            ${activityMode === btn.id 
-              ? 'text-blue-600 dark:text-blue-400 bg-blue-500/10 shadow-sm' 
-              : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-900'
-            }
-          `}
-        >
-          
-          <btn.icon strokeWidth={1.5} size={24} />
+              ${activityMode === btn.id
+                ? 'text-blue-600 dark:text-blue-400 bg-blue-500/10 shadow-sm'
+                : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-900'
+              }
+            `}
+          >
 
-          {activityMode === btn.id && (
-            <div className="absolute left-0 top-2 bottom-2 w-1 bg-blue-500 rounded-r-full" />
-          )}
-        </button>
+            <btn.icon strokeWidth={1.5} size={24} />
+
+            {activityMode === btn.id && (
+              <div className="absolute left-0 top-2 bottom-2 w-1 bg-blue-500 rounded-r-full" />
+            )}
+          </button>
+        </Tooltip>
       ))}
 
       <div className="flex-1" />
 
-      <button
-        onClick={() => handleModeClick('SETTINGS')}
-        title={t('activity_settings')}
-        className={`
-          p-2 rounded-lg transition-all
-          ${activityMode === 'SETTINGS'
-            ? 'text-slate-800 dark:text-slate-200 bg-slate-200 dark:bg-slate-800'
-            : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'}
-        `}
-      >
-        <Settings 
-        size={24} 
-        className=
-        {activityMode === 'SETTINGS' ? "animate-spin-slow" : ""} />
-      </button>
+      <Tooltip text={t('activity_settings')} side="right">
+        <button
+          onClick={() => handleModeClick('SETTINGS')}
+          aria-label={t('activity_settings')}
+          aria-current={activityMode === 'SETTINGS' ? "page" : undefined}
+          className={`
+            p-2 rounded-lg transition-all
+            ${activityMode === 'SETTINGS'
+              ? 'text-slate-800 dark:text-slate-200 bg-slate-200 dark:bg-slate-800'
+              : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'}
+          `}
+        >
+          <Settings
+          size={24}
+          className=
+          {activityMode === 'SETTINGS' ? "animate-spin-slow" : ""} />
+        </button>
+      </Tooltip>
     </div>
   );
 }

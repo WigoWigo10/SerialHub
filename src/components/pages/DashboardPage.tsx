@@ -272,11 +272,12 @@ export function DashboardPage() {
                         {t('dash_subtitle')}
                     </p>
             </div>
-            <div className="min-w-0 space-y-2">
-                <span className="inline-block px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-500">v1.2.1</span>
-                <BenchCaptureControls />
-            </div>
         </div>
+
+        <section className="min-w-0 space-y-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="text-sm font-semibold">{t("capture_section")}</h2>
+            <BenchCaptureControls />
+        </section>
 
         <section className="space-y-4">
             <div className="flex items-center gap-2 text-sm font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">

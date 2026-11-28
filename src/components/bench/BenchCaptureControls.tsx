@@ -2,8 +2,15 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { useLanguage } from "../../hooks/useLanguage";
+import { HelpButton } from "../ui/HelpButton";
 
 type CaptureMode = "metrics" | "mqtt" | "hybrid";
+const modeLabels = {
+  metrics: "capture_mode_metrics",
+  mqtt: "capture_mode_mqtt",
+  hybrid: "capture_mode_hybrid",
+} as const;
+
 interface CaptureInfo { id: string; path: string; mode: CaptureMode }
 interface Summary {
   info: CaptureInfo;
@@ -62,12 +69,15 @@ export function BenchCaptureControls({ mqttOnly = false }: { mqttOnly?: boolean 
   }
 
   const disabled = !status || pending || status.busy;
+  const active = status?.active;
   const latest = status?.last;
   return (
     <div className="min-w-0 space-y-1.5 text-slate-700 dark:text-slate-200">
       <div className="flex flex-wrap items-center gap-2">
-        {status?.active ? (
-          <button type="button" className={button} disabled={disabled} onClick={() => void run()}>{t("capture_stop")}</button>
+        {active ? (
+          <button type="button" className={button} disabled={disabled} onClick={() => void run()}>
+            {t("capture_stop")} · {t(modeLabels[active.mode])}
+          </button>
         ) : mqttOnly ? (
           <button type="button" className={button} disabled={disabled} onClick={() => void run("mqtt")}>{t("capture_mqtt")}</button>
         ) : (
@@ -76,13 +86,23 @@ export function BenchCaptureControls({ mqttOnly = false }: { mqttOnly?: boolean 
             <button type="button" className={button} disabled={disabled} onClick={() => void run("hybrid")}>{t("capture_hybrid")}</button>
           </>
         )}
-        {status?.active && <span className="text-xs font-medium">{status.failed ? t("capture_failed") : t("capture_active")}</span>}
+        {active && <span role="status" className={`text-xs font-medium ${status?.failed
+          ? "text-red-600 dark:text-red-400" : "text-red-700 dark:text-red-300"}`}>
+          {status?.failed ? t("capture_failed") : t("capture_active")}
+        </span>}
+        <HelpButton topic={t(mqttOnly ? "capture_mqtt" : "capture_section")} text={mqttOnly ? [
+          { label: "mqtt.jsonl", text: t("help_mqtt_capture"), tone: "info" },
+        ] : [
+          { label: t("capture_mode_metrics"), text: t("help_metrics_capture"), tone: "info" },
+          { label: t("capture_hybrid"), text: t("help_bench_capture"), tone: "success" },
+        ]} />
       </div>
-      {status?.active && <p className="break-all text-xs text-slate-600 dark:text-slate-400">{status.active.path}</p>}
-      {!status?.active && latest && (
+      {active && <p className="break-all text-xs text-slate-600 dark:text-slate-400">{active.path}</p>}
+      {!active && latest && (
         <div className="text-xs text-slate-600 dark:text-slate-400" aria-live="polite">
           <p className="break-all">{latest.info.path}</p>
-          <p>{(latest.duration_ms / 1000).toFixed(1)} s · MQTT {latest.counts.mqtt_messages} · {t("capture_drops")} {latest.counts.serial_queue_drops + latest.counts.mqtt_queue_drops}
+          <p>{t(modeLabels[latest.info.mode])} · {(latest.duration_ms / 1000).toFixed(1)} s
+            {latest.info.mode !== "metrics" && ` · MQTT ${latest.counts.mqtt_messages} · ${t("capture_drops")} ${latest.counts.serial_queue_drops + latest.counts.mqtt_queue_drops}`}
             {latest.correlation && ` · ${t("capture_paired")} ${latest.correlation.paired}`}
           </p>
         </div>

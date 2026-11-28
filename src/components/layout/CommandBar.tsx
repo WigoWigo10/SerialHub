@@ -12,6 +12,7 @@ import {
 import { useSettingsStore } from "../../stores/settingsStore";
 import { LedIndicator } from "../ui/LedIndicator";
 import { useLanguage } from "../../hooks/useLanguage";
+import { Tooltip } from "../ui/Tooltip";
 import toast from "react-hot-toast";
 import { sendAction, prepareSerialText, sendSerialText } from "../../lib/serialActions";
 import { listenSafely } from "../../lib/serialPresentation";
@@ -182,47 +183,51 @@ export function CommandBar() {
 
   return (
     <div className="h-14 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center px-4 gap-3 shrink-0 transition-colors duration-300">
-      <button
-        onClick={handleClear}
-        className="
-              p-2 rounded-md transition-all duration-200
-              text-slate-400 hover:text-red-500 dark:text-slate-500 dark:hover:text-red-400
-              hover:bg-red-500/10 hover:shadow-[0_0_15px_rgba(248,113,113,0.15)]
-              active:scale-95
-          "
-        title={t("clean_tooltip")}
-      >
-        <Eraser size={18} />
-      </button>
+      <Tooltip text={t("clean_tooltip")}>
+        <button
+          onClick={handleClear}
+          className="
+                p-2 rounded-md transition-all duration-200
+                text-slate-400 hover:text-red-500 dark:text-slate-500 dark:hover:text-red-400
+                hover:bg-red-500/10 hover:shadow-[0_0_15px_rgba(248,113,113,0.15)]
+                active:scale-95
+            "
+          aria-label={t("clean_tooltip")}
+        >
+          <Eraser size={18} />
+        </button>
+      </Tooltip>
 
       <div className="h-6 w-px bg-slate-300 dark:bg-slate-700 mx-1" />
 
-      <button
-        onClick={toggleLocalEcho}
-        className={`
-              relative flex items-center gap-2 px-3 py-1.5 rounded-md border transition-all duration-200 group
-              ${
-                localEcho
-                  ? "bg-blue-500/10 border-blue-500/50 text-blue-600 dark:text-blue-400 shadow-[0_0_10px_rgba(59,130,246,0.15)]"
-                  : "bg-slate-50 dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-500 hover:border-slate-400 dark:hover:border-slate-600 hover:text-slate-700 dark:hover:text-slate-400"
-              }
-          `}
-        title={localEcho ? t("echo_tooltip_on") : t("echo_tooltip_off")}
-      >
-        <Repeat2
-          size={14}
-          className={`transition-transform duration-300 ${localEcho ? "rotate-180" : "rotate-0"}`}
-        />
-
-        <span className="text-xs font-bold font-mono tracking-wide">ECHO</span>
-
-        <div
+      <Tooltip text={t(localEcho ? "echo_tooltip_on" : "echo_tooltip_off")}>
+        <button
+          onClick={toggleLocalEcho}
           className={`
-              absolute -top-1 -right-1 w-2 h-2 rounded-full border border-slate-200 dark:border-slate-900 transition-all duration-300
-              ${localEcho ? "bg-blue-500 scale-100" : "bg-slate-400 dark:bg-slate-700 scale-0 opacity-0"}
-          `}
-        />
-      </button>
+                relative flex items-center gap-2 px-3 py-1.5 rounded-md border transition-all duration-200 group
+                ${
+                  localEcho
+                    ? "bg-blue-500/10 border-blue-500/50 text-blue-600 dark:text-blue-400 shadow-[0_0_10px_rgba(59,130,246,0.15)]"
+                    : "bg-slate-50 dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-500 hover:border-slate-400 dark:hover:border-slate-600 hover:text-slate-700 dark:hover:text-slate-400"
+                }
+            `}
+          aria-pressed={localEcho}
+        >
+          <Repeat2
+            size={14}
+            className={`transition-transform duration-300 ${localEcho ? "rotate-180" : "rotate-0"}`}
+          />
+
+          <span className="text-xs font-bold font-mono tracking-wide">ECHO</span>
+
+          <div
+            className={`
+                absolute -top-1 -right-1 w-2 h-2 rounded-full border border-slate-200 dark:border-slate-900 transition-all duration-300
+                ${localEcho ? "bg-blue-500 scale-100" : "bg-slate-400 dark:bg-slate-700 scale-0 opacity-0"}
+            `}
+          />
+        </button>
+      </Tooltip>
 
       <div className="flex-1 relative flex items-center gap-2">
         <div className="flex-1 relative">
@@ -249,45 +254,49 @@ export function CommandBar() {
           <CornerDownLeft size={14} />
         </div>
 
-        <select
-          value={lineEnding}
-          onChange={(e) => setLineEnding(e.target.value as any)}
-          className="appearance-none bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-mono font-bold rounded-md 
-                        pl-9 pr-8 py-1.5 
-                        outline-none 
-                        focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 
-                        transition-all cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-900 min-w-[110px]"
-          title={t("line_ending_tooltip")}
-        >
-          <option value="NONE">NONE</option>
-          <option value="LF">LF (\n)</option>
-          <option value="CRLF">CRLF (\r\n)</option>
-        </select>
+        <Tooltip text={t("line_ending_tooltip")}>
+          <select
+            value={lineEnding}
+            onChange={(e) => setLineEnding(e.target.value as any)}
+            className="appearance-none bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-mono font-bold rounded-md
+                          pl-9 pr-8 py-1.5
+                          outline-none
+                          focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20
+                          transition-all cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-900 min-w-[110px]"
+            aria-label={t("line_ending_tooltip")}
+          >
+            <option value="NONE">NONE</option>
+            <option value="LF">LF (\n)</option>
+            <option value="CRLF">CRLF (\r\n)</option>
+          </select>
+        </Tooltip>
 
         <div className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-600 pointer-events-none group-focus-within:text-blue-500">
           <ChevronDown size={12} strokeWidth={2.5} />
         </div>
       </div>
 
-      <button
-        onClick={handleSend}
-        disabled={!connected || serialOperationPending || sendOperationPending || !text}
-        className="
-              group relative flex items-center justify-center p-2 rounded-md
-              bg-gradient-to-b from-blue-500 to-blue-600
-              hover:from-blue-400 hover:to-blue-500
-              border-b-2 border-blue-800 hover:border-blue-700
-              active:border-b-0 active:translate-y-0.5
-              shadow-lg shadow-blue-900/40
-              transition-all duration-100 ease-out
-          "
-        title={t("send_tooltip")}
-      >
-        <Send
-          size={18}
-          className="text-white drop-shadow-sm group-active:translate-x-0.5 group-active:-translate-y-0.5 transition-transform"
-        />
-      </button>
+      <Tooltip text={t("send_tooltip")}>
+        <button
+          onClick={handleSend}
+          disabled={!connected || serialOperationPending || sendOperationPending || !text}
+          className="
+                group relative flex items-center justify-center p-2 rounded-md
+                bg-gradient-to-b from-blue-500 to-blue-600
+                hover:from-blue-400 hover:to-blue-500
+                border-b-2 border-blue-800 hover:border-blue-700
+                active:border-b-0 active:translate-y-0.5
+                shadow-lg shadow-blue-900/40
+                transition-all duration-100 ease-out
+            "
+          aria-label={t("send_tooltip")}
+        >
+          <Send
+            size={18}
+            className="text-white drop-shadow-sm group-active:translate-x-0.5 group-active:-translate-y-0.5 transition-transform"
+          />
+        </button>
+      </Tooltip>
 
       <div className="h-6 w-px bg-slate-300 dark:bg-slate-700 mx-2" />
 

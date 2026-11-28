@@ -1,6 +1,5 @@
 import { useShallow } from "zustand/react/shallow";
-import { save } from "@tauri-apps/plugin-dialog";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useId, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -9,7 +8,6 @@ import {
   HelpCircle,
   Unplug,
   SlidersHorizontal,
-  Circle,
   Clock,
   Gauge,
   ChevronDown,
@@ -18,11 +16,13 @@ import {
 } from "lucide-react";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useLanguage } from "../../hooks/useLanguage";
-import { connectionAction, recordingAction, suggestSerialLogName, toggleRecording } from "../../lib/serialActions";
+import { connectionAction } from "../../lib/serialActions";
 import { listenSafely } from "../../lib/serialPresentation";
 import toast from "react-hot-toast";
 import { SerialPortInfo as SerialPort, serialPortPresentation } from "../../lib/serialPorts";
 import { hasUsbVendorId, loadUsbIdCatalog, type UsbIdCatalog } from "../../lib/usbIds";
+import { Tooltip } from "../ui/Tooltip";
+import { HelpButton } from "../ui/HelpButton";
 
 const BAUD_RATES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 
@@ -45,47 +45,52 @@ function PortButton({ port, activePort, onConnect, t, disabled, usbCatalog }: {
   const presentation = serialPortPresentation(port, t, usbCatalog);
 
   return (
-    <button
-      onClick={() => onConnect(port.port_name)}
-      disabled={isActive || disabled}
-      title={presentation.tooltip}
-      className={`w-full text-left p-2 rounded-md group transition-all flex items-center gap-3 border mb-1
-        ${isActive
-          ? "bg-emerald-50 border-emerald-200 dark:bg-green-500/10 dark:border-green-500/50"
-          : "border-transparent hover:bg-slate-100 dark:hover:bg-slate-800"
-        }`}
-    >
-      <div className={`p-2 rounded shrink-0 transition-colors
-        ${isActive
-          ? "text-emerald-600 dark:text-green-400"
-          : "bg-slate-100 dark:bg-slate-800 text-slate-500 group-hover:text-slate-700 dark:group-hover:text-slate-300"
-        }`}
+    <Tooltip side="right" text={[
+      { label: presentation.label, tone: "info" },
+      ...presentation.tooltipDetails.map(row => ({ ...row, inline: true })),
+    ]}>
+      <button
+        onClick={() => onConnect(port.port_name)}
+        disabled={isActive || disabled}
+        className={`w-full text-left p-2 rounded-md group transition-all flex items-center gap-3 border mb-1
+          ${isActive
+            ? "bg-emerald-50 border-emerald-200 dark:bg-green-500/10 dark:border-green-500/50"
+            : "border-transparent hover:bg-slate-100 dark:hover:bg-slate-800"
+          }`}
       >
-        {portIcon(port.port_type)}
-      </div>
-
-      <div className="overflow-hidden flex-1 min-w-0">
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className={`font-mono text-sm font-bold truncate ${isActive ? "text-emerald-700 dark:text-green-400" : "text-slate-700 dark:text-slate-200"}`}>
-            {port.port_name}
-          </span>
-          {isActive && (
-            <span className="text-[10px] text-emerald-700 dark:text-green-400 font-medium">
-              ● {t("connected_status")}
-            </span>
-          )}
+        <div className={`p-2 rounded shrink-0 transition-colors
+          ${isActive
+            ? "text-emerald-600 dark:text-green-400"
+            : "bg-slate-100 dark:bg-slate-800 text-slate-500 group-hover:text-slate-700 dark:group-hover:text-slate-300"
+          }`}
+        >
+          {portIcon(port.port_type)}
         </div>
 
-        {(!isActive || port.port_type === "USB") && (
-          <div className="text-xs text-slate-600 dark:text-slate-400 truncate">{presentation.description}</div>
-        )}
-      </div>
-    </button>
+        <div className="overflow-hidden flex-1 min-w-0">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className={`font-mono text-sm font-bold truncate ${isActive ? "text-emerald-700 dark:text-green-400" : "text-slate-700 dark:text-slate-200"}`}>
+              {port.port_name}
+            </span>
+            {isActive && (
+              <span className="text-[10px] text-emerald-700 dark:text-green-400 font-medium">
+                ● {t("connected_status")}
+              </span>
+            )}
+          </div>
+
+          {(!isActive || port.port_type === "USB") && (
+            <div className="text-xs text-slate-600 dark:text-slate-400 truncate">{presentation.description}</div>
+          )}
+        </div>
+      </button>
+    </Tooltip>
   );
 }
 
 export function Sidebar() {
   const { t } = useLanguage();
+  const controlsId = useId();
 
   const [ports, setPorts] = useState<SerialPort[]>([]);
   const [usbCatalog, setUsbCatalog] = useState<UsbIdCatalog>();
@@ -104,7 +109,6 @@ export function Sidebar() {
   const parameters = useSettingsStore(state => state.serialParameters);
   const serialOperationPending = useSettingsStore(state => state.serialOperationPending);
   const serialDisconnectPending = useSettingsStore(state => state.serialDisconnectPending);
-  const recordingOperationPending = useSettingsStore(state => state.recordingOperationPending);
   const { baud: selectedBaud, data: dataBits, stop: stopBits, parity, flow: flowControl } = parameters;
   const mounted = useRef(true);
   const scanVersion = useRef(0);
@@ -117,7 +121,6 @@ export function Sidebar() {
     setViewMode,
     showTimestamp,
     toggleTimestamp,
-    isRecording,
     activePort,
   } = useSettingsStore(
     useShallow((state) => ({
@@ -125,30 +128,9 @@ export function Sidebar() {
       setViewMode: state.setViewMode,
       showTimestamp: state.showTimestamp,
       toggleTimestamp: state.toggleTimestamp,
-      isRecording: state.isRecording,
       activePort: state.activePort,
     })),
   );
-
-  const handleToggleRecord = async () => {
-    try {
-      await recordingAction(async () => {
-        const result = await toggleRecording({
-          active: () => useSettingsStore.getState().isRecording,
-          choose: () => {
-            const { activePort, serialParameters } = useSettingsStore.getState();
-            return save({
-              filters: [{ name: "Serial diagnostic log", extensions: ["log"] }],
-              defaultPath: suggestSerialLogName(activePort, serialParameters.baud),
-            });
-          },
-          start: filePath => invoke("start_recording", { filePath }),
-          stop: () => invoke("stop_recording"),
-        });
-        if (result !== 'cancelled') toast.success(t(result === 'started' ? 'serial_record_started' : 'serial_record_stopped'));
-      }, value => useSettingsStore.setState({ recordingOperationPending: value }));
-    } catch (error) { toast.error(String(error), { id: 'serial-recording-error' }); }
-  };
 
   const scanPorts = async () => {
     const version = ++scanVersion.current;
@@ -213,31 +195,43 @@ export function Sidebar() {
           </span>
 
           <div className="flex gap-1">
-            <button
-              onClick={() => setAdvancedMode(!advancedMode)}
-              title={advancedMode ? t("hide_advanced") : t("show_advanced")}
-              className={`p-1.5 rounded transition-colors ${advancedMode ? "text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-500/10" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800"}`}
-            >
-              <SlidersHorizontal size={16} />
-            </button>
+            <Tooltip text={t(advancedMode ? "hide_advanced" : "show_advanced")} side="bottom">
+              <button
+                onClick={() => setAdvancedMode(!advancedMode)}
+                aria-label={t(advancedMode ? "hide_advanced" : "show_advanced")}
+                aria-expanded={advancedMode}
+                aria-controls={`${controlsId}-advanced`}
+                className={`p-1.5 rounded transition-colors ${advancedMode ? "text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-500/10" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800"}`}
+              >
+                <SlidersHorizontal size={16} />
+              </button>
+            </Tooltip>
 
-            <button
-              onClick={scanPorts}
-              disabled={scanning}
-              title={t("refresh_list")}
-              className={`p-1.5 rounded transition-all flex items-center justify-center ${scanning ? "text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-500/10" : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800"}`}
-            >
-              <RefreshCw
-                size={16}
-                className={scanning ? "animate-spin-smooth" : ""}
-              />
-            </button>
+            <Tooltip text={t("refresh_list")} side="bottom">
+              <button
+                onClick={scanPorts}
+                disabled={scanning}
+                aria-label={t("refresh_list")}
+                className={`p-1.5 rounded transition-all flex items-center justify-center ${scanning ? "text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-500/10" : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800"}`}
+              >
+                <RefreshCw
+                  size={16}
+                  className={scanning ? "animate-spin-smooth" : ""}
+                />
+              </button>
+            </Tooltip>
           </div>
         </div>
 
         <div className="space-y-1 mb-2 group">
           <div className="flex justify-between items-center">
-            <label className={labelClass}>{t("baud_rate")}</label>
+            <div className="flex items-center gap-1">
+              <label htmlFor={`${controlsId}-baud`} className={labelClass}>{t("baud_rate")}</label>
+              <HelpButton topic={t("baud_rate")} text={[
+                { text: t("help_baud_rate") },
+                { label: t("help_open_port"), text: t("help_change_baud"), tone: "warning" },
+              ]} />
+            </div>
             <span className="text-[9px] text-slate-400 font-mono">
               {t("bits_per_sec")}
             </span>
@@ -247,7 +241,7 @@ export function Sidebar() {
             <div className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 group-hover:text-blue-500 transition-colors pointer-events-none">
               <Gauge size={14} />
             </div>
-            <select disabled={serialOperationPending}
+            <select id={`${controlsId}-baud`} disabled={serialOperationPending}
               value={selectedBaud}
               onChange={handleBaudChange}
               className={`${inputClass} pl-9 pr-8 py-2 font-mono cursor-pointer hover:border-slate-400 dark:hover:border-slate-600 appearance-none`}
@@ -265,7 +259,8 @@ export function Sidebar() {
         </div>
 
         <div
-          className={`grid transition-all duration-300 ease-in-out ${advancedMode ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
+          id={`${controlsId}-advanced`}
+          hidden={!advancedMode}
         >
           <div className="overflow-hidden">
             <div className="pt-3 mt-3 border-t border-slate-200 dark:border-slate-800/50 space-y-3">
@@ -299,27 +294,6 @@ export function Sidebar() {
                     {showTimestamp ? t("time_on") : t("show_time")}
                   </button>
                 </div>
-              </div>
-
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-800/50">
-                <button
-                  onClick={handleToggleRecord}
-                  disabled={recordingOperationPending}
-                  title={t("serial_record_help")}
-                  className={`w-full py-2 rounded-md flex items-center justify-center gap-2 text-xs font-bold transition-all border
-                            ${
-                              isRecording
-                                ? "bg-red-50 border-red-200 text-red-600 dark:bg-red-500/20 dark:border-red-500 dark:text-red-500 animate-pulse shadow-sm"
-                                : "bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-900"
-                            }`}
-                >
-                  <Circle
-                    size={12}
-                    fill={isRecording ? "currentColor" : "none"}
-                  />
-                  {isRecording ? t("recording") : t("record_log")}
-                </button>
-                <p className="text-[10px] leading-relaxed text-slate-500 mt-2">{t("serial_record_help")}</p>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -418,6 +392,8 @@ export function Sidebar() {
           <div className="mt-2">
             <button
               onClick={() => setShowOtherPorts(v => !v)}
+              aria-expanded={showOtherPorts}
+              aria-controls={`${controlsId}-other-ports`}
               className="w-full flex items-center justify-between px-2 py-1 text-[10px] text-slate-400 dark:text-slate-500 uppercase tracking-widest border-b border-slate-200 dark:border-slate-800/50 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
             >
               <span>{t("other_devices")}</span>
@@ -432,7 +408,7 @@ export function Sidebar() {
               </div>
             </button>
 
-            <div className={`grid transition-all duration-300 ease-in-out ${showOtherPorts ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
+            <div id={`${controlsId}-other-ports`} hidden={!showOtherPorts}>
               <div className="overflow-hidden">
                 <div className="pt-1 space-y-1">
                   {ports.filter(p => p.port_type !== "USB").map((port) => (

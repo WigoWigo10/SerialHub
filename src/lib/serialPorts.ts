@@ -31,14 +31,21 @@ function startsWithName(value: string, name: string): boolean {
 
 export function serialPortPresentation(port: SerialPortInfo, t: (key: any) => string, catalog?: UsbIdCatalog) {
   const label = serialPortLabel(port.port_type, t);
-  const details = [label];
-  if (port.product) details.push(`${t('product')}: ${port.product}`);
-  if (port.manufacturer) details.push(`${t('manufacturer')}: ${port.manufacturer}`);
-  if (port.vid) details.push(`VID: ${port.vid}`);
-  if (port.pid) details.push(`PID: ${port.pid}`);
+  const details: { label?: string; text: string }[] = [];
+  if (port.product) details.push({ label: t('product'), text: port.product });
+  if (port.manufacturer) details.push({ label: t('manufacturer'), text: port.manufacturer });
+  if (port.vid) details.push({ label: 'VID', text: port.vid });
+  if (port.pid) details.push({ label: 'PID', text: port.pid });
+
+  const present = (description: string) => ({
+    label,
+    description,
+    tooltip: [label, ...details.map(row => row.label ? `${row.label}: ${row.text}` : row.text)].join('\n'),
+    tooltipDetails: details,
+  });
 
   if (port.port_type !== 'USB') {
-    return { label, description: port.product ? `${label} — ${port.product}` : label, tooltip: details.join('\n') };
+    return present(port.product ? `${label} — ${port.product}` : label);
   }
 
   const names = lookupUsbDevice(port.vid, port.pid, catalog);
@@ -62,8 +69,8 @@ export function serialPortPresentation(port: SerialPortInfo, t: (key: any) => st
   const identity = [productIncludesVendor ? undefined : vendor, product].filter(Boolean).join(' ');
   const unknownVendor = t('serial_usb_manufacturer_unknown');
 
-  if (names.vendor && names.vendor !== reportedVendor) details.push(`${t('serial_usb_catalog_vendor')}: ${names.vendor}`);
-  if (!vendor) details.push(unknownVendor);
-  if (names.product && names.product !== reportedProduct) details.push(`${t('serial_usb_catalog_product')}: ${names.product}`);
-  return { label, description: `${label} · ${identity || unknownVendor}`, tooltip: details.join('\n') };
+  if (names.vendor && names.vendor !== reportedVendor) details.push({ label: t('serial_usb_catalog_vendor'), text: names.vendor });
+  if (!vendor) details.push({ text: unknownVendor });
+  if (names.product && names.product !== reportedProduct) details.push({ label: t('serial_usb_catalog_product'), text: names.product });
+  return present(`${label} · ${identity || unknownVendor}`);
 }

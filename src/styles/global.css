@@ -2,6 +2,34 @@
 @tailwind components;
 @tailwind utilities;
 
+.serialhub-tooltip {
+  opacity: 0;
+  transform: translate(var(--tooltip-x, 0px), var(--tooltip-y, 0px));
+  transition: opacity 100ms ease-in, transform 100ms ease-in;
+}
+
+.serialhub-tooltip[data-phase="open"] {
+  opacity: 1;
+  transform: translate(0, 0);
+  transition-duration: 160ms;
+  transition-timing-function: ease-out;
+}
+
+.serialhub-tooltip[data-phase="entering"] {
+  transition: none;
+}
+
+.serialhub-tooltip[data-phase="leaving"] {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .serialhub-tooltip,
+  .serialhub-tooltip[data-phase="open"] {
+    transform: none;
+  }
+}
+
 /* Snapshot the final colors; the entire viewport dissolves as one layer. */
 html.theme-changing *,
 html.theme-changing *::before,

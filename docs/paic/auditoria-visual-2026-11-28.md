@@ -1,0 +1,142 @@
+# Auditoria visual e de interação do SerialHub
+
+28/11/2026, America/Manaus. SerialHub 1.2.1, checkout `01890c6`, branch `feature/linux-compatibility`. Aplicação Tauri de release em Windows/WebView2, em instância com perfil isolado. A inspeção em execução usou a janela padrão de 1200 × 800 e os temas claro e escuro.
+
+## Diagnóstico
+
+As funções mais relacionadas ao trabalho do usuário seguem caminhos diferentes. A gravação Serial fica dentro de **Avançado**, a gravação MQTT fica acima da conexão, e métricas e captura híbrida ficam no **Dashboard**. Duas telas controlam a mesma sessão de bancada sem indicar o tipo ativo. O rodapé mostra a Serial, embora permaneça visível em todos os modos. Esses pontos prejudicam a leitura de estado antes de qualquer mudança estética.
+
+Usei a janela real para verificar os seis destinos do menu e cruzar os rótulos com a árvore de acessibilidade. Para MQTT, usei um Mosquitto restrito ao loopback e dados fictícios. A implementação foi inspecionada também nos estados que dependem de dispositivo, tráfego, configuração ou falha. Nas tabelas, **Janela** indica observação na aplicação, e **Código** identifica o comportamento deduzido do caminho implementado.
+
+## Achados por prioridade
+
+| Prioridade | Local e evidência | Efeito | Ajuste verificável |
+| --- | --- | --- | --- |
+| Alta | **Captura de outro modo aparece como se fosse a da tela atual.** Janela: iniciar “Capturar métricas” no Dashboard e navegar para MQTT mostra “Gravando” e “Encerrar captura” no lugar do REC MQTT. Encerrar pelo MQTT finalizou uma sessão `metrics`, com `metrics.csv` e zero registros MQTT gravados. | O operador pode supor que está gravando mensagens ou encerrar a captura de outro modo por engano. | Mostrar **Métricas**, **MQTT** ou **Híbrida** no estado ativo, no botão de encerramento e no resumo. Identificar os arquivos produzidos e o destino. [Controle compartilhado](../../src/components/bench/BenchCaptureControls.tsx#L66) |
+| Alta | **Conexão, sincronização e gravação ficam sem um estado comum.** Janela: o MQTT desconectado mostrou “Sincronização: Ao vivo”. Conectado ao Mosquitto, o botão mudou para “Desconectar” e o rodapé continuou “Pronto”. Ao desconectar, a árvore e o gráfico permaneceram com os últimos valores sem indicação de dados anteriores. Código: o rodapé observa somente conexão e REC da Serial. | É difícil saber se o broker está conectado, se há assinatura ou se uma captura continua ativa ao mudar de tela. Valores antigos podem parecer atuais. | Distinguir estado Serial, estado MQTT, estado da sincronização interna e captura ativa. Identificar dados da sessão anterior. O estado vazio deve indicar se falta conectar, assinar ou receber a primeira publicação. [Rodapé](../../src/components/layout/StatusBar.tsx#L10) · [Estado MQTT](../../src/components/pages/MqttPage.tsx#L778) |
+| Alta | **Elementos recolhidos continuam na árvore de acessibilidade.** Janela: com “Mostrar Configurações Avançadas” e “Outros dispositivos” recolhidos, os controles ASCII/HEX, REC, parâmetros e uma porta continuavam expostos. Código: o recolhimento usa altura e opacidade e mantém os elementos montados sem `inert`. | A interface visual e a árvore de acessibilidade apresentam conjuntos diferentes de controles. O teclado pode alcançar itens recortados. | Excluir controles recolhidos de foco e da árvore. Expor estado expandido e manter o foco em posição previsível. [Painel avançado](../../src/components/layout/Sidebar.tsx#L266) · [Outros dispositivos](../../src/components/layout/Sidebar.tsx#L419) |
+| Alta | **Diálogos MQTT sem comportamento modal completo.** Janela: Esc não fechou Last Will. Código: os painéis de conexão, TLS, perfil e LWT usam camadas visuais. Os diálogos de edição não definem semântica de diálogo, confinamento do foco ou retorno de foco ao abrir/fechar. | Um diálogo que bloqueia visualmente o fundo não orienta a navegação por teclado de forma equivalente. | Usar um componente modal comum, com nome, foco inicial, confinamento, Esc quando permitido e retorno ao controle que abriu. [TLS](../../src/components/pages/MqttPage.tsx#L864) · [Perfil](../../src/components/pages/MqttPage.tsx#L941) · [LWT](../../src/components/pages/MqttPage.tsx#L991) |
+| Alta | **“Ocultar Gráfico” e “Parar e Apagar” têm o mesmo efeito nos dados.** Janela: os dois botões aparecem no mesmo cabeçalho. Código: ambos chamam `removeChart`, que exclui a série e suas amostras. Só “Parar” apresenta um toast específico. | O rótulo “Ocultar” dá a entender que será possível recuperar o gráfico com o histórico armazenado. | Usar uma única ação com o efeito explícito ou manter visibilidade e retenção em estados distintos. Testar a reabertura. [Ações da página](../../src/components/pages/MqttPage.tsx#L468) · [Store](../../src/stores/mqttSessionStore.ts#L52) |
+| Média | **REC Serial, formatação e parâmetros de porta são tratados como um único bloco avançado.** Janela: abrir o ícone de ajustes revela ASCII/HEX, tempo, REC e, depois, data bits, stop bits, paridade e fluxo. | Para uma ação rotineira como gravar, é preciso conhecer um ícone e abrir opções de baixo nível. | Colocar REC perto do terminal ou da conexão. Agrupar formato da tela, parâmetros da porta e captura em regiões distintas. [Sidebar](../../src/components/layout/Sidebar.tsx#L216) |
+| Média | **Histórico e árvore têm controles de limpeza visualmente separados e com efeitos pouco evidentes.** Janela: a lixeira e “Limpar tópicos e gráficos” aparecem em linhas diferentes do Explorer. Código: a lixeira limpa apenas o buffer de histórico, sem esvaziar a árvore que ocupa o painel. A segunda ação limpa a árvore, últimos valores e gráficos. | A lixeira pode reduzir apenas o contador, e o operador pode achar que a ação falhou. | Nomear o alvo de cada ação por extenso, mostrar retorno que explique o que mudou e decidir se o histórico precisa de uma visualização própria. [Explorer](../../src/components/pages/MqttPage.tsx#L768) · [Store](../../src/stores/mqttSessionStore.ts#L52) |
+| Média | **Alguns controles se parecem com indicadores.** Código: DTR e RTS são elementos `div` clicáveis no mesmo conjunto dos LEDs TX/RX. Retain de publicação e de LWT também é montado em `div` clicável. Na árvore MQTT, nós expansíveis não têm botão de expansão e as ações de copiar/gráfico inativo só ficam visíveis ao passar o mouse. | A ação e o estado atual podem passar despercebidos. O código não oferece a mesma operação por teclado. | Usar botões de alternância para DTR/RTS, caixas de seleção para Retain e controles de expansão com estado e foco visível. Revelar as ações da árvore no foco. [LEDs](../../src/components/ui/LedIndicator.tsx#L22) · [Retain](../../src/components/pages/MqttPage.tsx#L708) · [Árvore](../../src/components/mqtt/TopicTree.tsx#L79) |
+| Média | **Bluetooth LE e Spy/Bridge parecem destinos operacionais.** Janela: os dois abrem telas de bloqueio com a promessa “Beta v1.2”, apesar de o rodapé identificar 1.2.1. Há mensagem duplicada entre a lateral e o centro. | A navegação gasta dois destinos principais com funcionalidades indisponíveis e aumenta a dúvida sobre suporte. | Tirar os destinos do menu principal ou marcar “Em desenvolvimento” antes de navegar. Usar uma única mensagem sem versão futura desatualizada. [Menu](../../src/components/layout/ActivityBar.tsx#L33) · [Áreas vazias](../../src/App.tsx#L133) |
+| Média | **O analisador parece uma ação sobre o conteúdo já exibido.** Janela: “Analisar dados” no topo abre um painel no fim do terminal, com “Campo —” e zero amostras. Código: começa a escutar na montagem e descarta o próprio buffer quando é fechado ou quando a identidade da sessão muda. | Quem abriu a análise depois de receber dados pode esperar que o gráfico use o terminal existente. | Explicar “Análise ao vivo” e quando a amostragem começa. Definir o que o botão faz ao fechar/reabrir e se quer reaproveitar dados já capturados. [Terminal](../../src/components/layout/TerminalArea.tsx#L316) · [Analisador](../../src/components/bench/SerialAnalyzer.tsx#L14) |
+| Média | **Mudanças de parâmetros com conexão ativa podem reabrir a porta.** Código: mudar baud, data bits, stop bits, paridade ou fluxo chama `open_port` na porta atual antes de salvar a seleção. A troca física não foi exercitada. | O usuário pode interpretar a alteração como preferência para a próxima conexão, enquanto a sessão atual é afetada. | Identificar na interface a aplicação imediata e seu estado, ou agrupar as alterações sob um comando explícito de aplicação. [Parâmetros](../../src/components/layout/Sidebar.tsx#L190) |
+| Média | **Dashboard mistura carregamento e indisponibilidade.** Janela: ao abrir, “Carregando...” apareceu com 0 MHz, 0 GB, “Nenhuma GPU reconhecida” e alimentação “Indisponível”. Após a chegada das amostras, a GPU integrada e a bateria foram exibidas. | A tela sugere diagnóstico de hardware antes da primeira amostra. | Usar estados distintos para inicialização, valor real, informação indisponível e dispositivo ausente. [Dashboard](../../src/components/pages/DashboardPage.tsx#L219) |
+| Baixa | **Nomes e traduções seguem convenções diferentes.** Janela: a interface em português combina “CLIENT ID”, “USER”, “PASS”, “EXPLORER”, “GRAPHICS & AI” e “Last Will”. Código: “Parar e Apagar” e “Ocultar Gráfico” estão fixos em português. Os seletores de tema/idioma indicam a opção selecionada por classe e ícone, sem estado equivalente no botão. | Dificulta aprender os termos e identificar a seleção sem depender da aparência. | Usar uma convenção de glossário, traduzir os rótulos da série MQTT e anunciar seleção de preferência e destino ativo. [Gráfico](../../src/components/mqtt/MqttChart.tsx#L32) · [Configurações](../../src/components/pages/SettingsPage.tsx#L52) |
+| Baixa | **Preferência de atualização visual não é acessível na interface.** Código: `dashboardRefreshRate` é persistida e usada na barra de memória, mas o setter não tem chamada em componentes. A versão também é repetida com valor fixo em telas que já compartilham a barra de versão. | Há uma configuração interna sem entrada visível e múltiplos lugares para manter o mesmo número de versão. | Decidir se atualização visual é automática ou configurável. Se exposta, descrever que controla a animação da barra. Obter a versão do mesmo dado do rodapé. [Preferência](../../src/stores/settingsStore.ts#L71) · [Uso no Dashboard](../../src/components/pages/DashboardPage.tsx#L219) |
+
+## Inventário de telas e controles
+
+### Navegação e estado compartilhado
+
+| Local | Controle ou elemento | Comportamento |
+| --- | --- | --- |
+| Barra esquerda, de cima para baixo | Monitor Serial, MQTT/IoT, Bluetooth LE, Spy/Bridge, Dashboard | Selecionam o espaço de trabalho. A seleção muda o realce do ícone. Clicar novamente no destino ativo alterna a lateral em Serial, Bluetooth e Spy. |
+| Barra esquerda, base | Engrenagem de Configurações | Abre as preferências. A área anterior é escondida. O terminal permanece montado, e o MQTT permanece montado depois da primeira visita. |
+| Borda esquerda da área de trabalho | Aba de expansão | Aparece quando a lateral está fechada nos modos com barra. Reabre a lateral. O selo de estado do terminal também a reabre por clique. |
+| Rodapé global | Versão, SO, estado e REC Serial | Identifica o aplicativo e a plataforma. Mostra a porta Serial quando ativa, “Pronto” em repouso e REC para a gravação Serial. |
+| Canto inferior direito | Notificações | Retorno transitório de operações e erros. Há exceções locais, como cópia MQTT no centro inferior e resumo de captura no próprio painel. |
+| Barra de título do Windows | Minimizar, maximizar/restaurar, fechar, menu do sistema | Controles nativos da janela. A configuração declara mínimo de 800 × 600. [Configuração Tauri](../../src-tauri/tauri.conf.json#L17) |
+
+### Monitor Serial
+
+| Local | Controle ou elemento | Comportamento |
+| --- | --- | --- |
+| Lateral, topo | Ajustes, atualizar lista e baud rate | Ajustes revela o bloco avançado. Atualizar reenumera portas, com estado de processamento. Baud rate é visível por padrão e parte de 115200. |
+| Lateral, bloco avançado | ASCII, HEX e Mostrar tempo | Alteram a apresentação do terminal. O log Serial usa os bytes de recepção e marca a transmissão, independentemente da apresentação. |
+| Lateral, bloco avançado | Gravar log (REC) | Abre **Salvar arquivo** e sugere nome com porta, baud e timestamp. Depois oferece parar. A interface acompanha o estado de gravação e erros. |
+| Lateral, bloco avançado | Data bits, stop bits, paridade e fluxo | Selecionam a configuração Serial. Podem reabrir uma porta conectada. |
+| Lateral, lista rolável | Dispositivos e Outros dispositivos | Cartões iniciam a conexão ao clique. Exibem COM, categoria ou identificação USB conforme os metadados. A dica de ferramenta mostra campos adicionais. Portas agrupadas aparecem ao expandir a segunda lista. |
+| Lateral, rodapé | Desconectar | Aparece com sessão ativa. Aguarda a operação e informa o estado pendente. |
+| Terminal, cabeçalho | Analisar dados, confirmação de cópia e estado Serial | Abre o painel de análise. Indica conexão, desconexão ou transição. O aviso de cópia é temporário. |
+| Terminal, área central | Saída, seleção, zoom e retorno ao fim | xterm com seleção/cópia, zoom via Ctrl + roda e botão flutuante de retorno ao fim. Clique no terminal pode encaminhar o foco à entrada do comando. |
+| Terminal, painel abaixo da saída | Campo, amostras, gráfico e mensagem vazia | Seletor de campo numérico, contador e gráfico por linha. Aceita JSON numérico ou linhas com delimitadores. Retém até 300 amostras. |
+| Barra de comando, embaixo | Limpar, ECHO, comando, fim de linha e Enviar | Limpa o conteúdo visível. Alterna eco local. O campo envia com Enter e percorre histórico com setas. O fim de linha oferece NONE, LF e CRLF. Enviar depende de conexão, texto e disponibilidade da operação. |
+| Barra de comando, direita | DTR, RTS, TX, RX | DTR e RTS alteram os pinos da sessão ativa. TX/RX somente sinalizam tráfego. |
+
+### MQTT / IoT
+
+| Local | Controle ou elemento | Comportamento |
+| --- | --- | --- |
+| Acima da conexão | REC MQTT, Encerrar captura, estado, destino e resumo | Abre **Selecionar pasta**, inicia a gravação MQTT e mostra o resumo ao final. Usa a sessão compartilhada com métricas e híbrida. |
+| Cartão de conexão, primeira faixa | Perfil, transporte, broker, porta e caminho WS | Perfil abre lista de salvos e “Novo perfil”. Selecionar perfil preenche os parâmetros. TCP/TLS/WS/WSS são explícitos. O caminho aparece nos transportes WebSocket. Perfis antigos podem exigir revisão. |
+| Cartão de conexão, segunda faixa | Client ID, usuário, senha, olho, cadeado, caveira | Campos da sessão, mostrar/ocultar senha, diálogo TLS e diálogo LWT. Parte do formulário fica desabilitada enquanto conecta ou está conectado. A faixa de perfil ativo tem ação de sair do perfil. |
+| Cartão de conexão, direita | Conectar, Desconectar, Cancelar conexão | Inicia e encerra a sessão. Durante a tentativa, uma camada mostra o endpoint e oferece cancelar. Recuperação da conexão exige nova tentativa após erro fatal. |
+| Abaixo, coluna esquerda superior | Assinaturas, campo de filtro, inscrever e chips | Inscrever depende de conexão e sincronização. O chip mostra o filtro, copia-o de volta ao campo ao clique e tem um × para cancelar. |
+| Abaixo, coluna esquerda inferior | Publicar, tópico, payload, Retain e Enviar | Envia texto com QoS 0. Retain alterna a retenção no broker. O botão depende de sessão conectada e monitor sincronizado. |
+| Abaixo, coluna direita superior | Explorer, TXT/HEX, lixeira, limpar tópicos e gráficos | A árvore apresenta os valores mais recentes. TXT expande JSON quando aplicável. HEX apresenta bytes originais e recolhe campos virtuais. Os dois controles de limpeza afetam coleções diferentes. |
+| Explorer, faixas de diagnóstico | Histórico, tópicos, bytes, descartes, sincronização e fila | Mostram ocupação, descartes e fase da ponte de eventos. O triângulo expande o detalhamento. Falha de sincronização apresenta tentativa de restabelecimento. |
+| Explorer, linhas e área de gráficos | Expandir nó, copiar, gráfico, lixeira e × | Expandir abre subtópicos ou campos. Copiar segue o modo TXT/HEX. Tópicos numéricos oferecem gráfico. O gráfico aparece abaixo da árvore, com valor, linha, eixos e dica ao cursor. |
+| Diálogo TLS | CA, certificado, chave, procurar, limpar, cancelar, confirmar | Seleciona arquivos e valida presença. Explica confiança e certificado do cliente opcional. Limpar tira os caminhos, e Cancelar recupera os valores anteriores. |
+| Diálogo de perfil | Nome, resumo do endereço, cancelar e salvar | Grava a configuração local sem senha. A lista traz remoção por ícone de lixeira, revelado ao passar o mouse. |
+| Diálogo Last Will | Tópico, mensagem, QoS, Retain, limpar quando ativo, cancelar e salvar | Configura o testamento usado na conexão. Cancelar restaura o estado anterior à edição. |
+
+### Dashboard, Configurações e telas indisponíveis
+
+| Tela e posição | Controle ou elemento | Comportamento |
+| --- | --- | --- |
+| Dashboard, cabeçalho direito | Capturar métricas, Captura híbrida e Encerrar captura | Selecionam pasta e controlam a sessão de bancada. Métricas gera CSV e resumo. Híbrida agrega arquivos Serial, MQTT, métricas, correlação e resumo. |
+| Dashboard, primeira seção | CPU, marca, fornecedor, frequência, núcleos, threads e carga | Exibe leitura do host e histórico visual curto da carga. |
+| Dashboard, segunda seção | GPU/NPU e RAM | Classificação e nomes conforme detecção; detalhes e velocidade da RAM, percentagem, usados e total. Barra da memória tem animação. |
+| Dashboard, terceira seção | Energia, bateria, rede e Bluetooth | Mostra fonte, estado da carga, nível e, quando disponíveis, economia e autonomia. Rede lista interfaces e RX/TX. Bluetooth indica detecção de hardware. Os cards de energia/rede estão alinhados pelo topo, permitindo alturas distintas. |
+| Dashboard, fim | Telemetria da porta Serial | Sem conexão, mostra estado vazio. Com porta, mostra COM, duração e totais TX/RX. |
+| Configurações, topo e centro | Modo Escuro, Modo Claro e três cartões de idioma | Tema e idioma são aplicados imediatamente e persistidos. Inglês, português e espanhol têm cartão e ícone visual de seleção. |
+| Configurações, fim | Sobre, botão do repositório e tecnologias | Exibe descrição do aplicativo e tecnologias. O botão abre o repositório no navegador padrão. |
+| Bluetooth LE e Spy/Bridge | Lateral com prévia bloqueada e aviso no centro | Entradas funcionam como páginas informativas. A prévia desfocada da lateral não oferece operações. |
+
+## Sessão e cobertura
+
+Objetivo da sessão: explorar a navegação Serial, MQTT e Dashboard com a janela Tauri no Windows e um broker local para identificar ações difíceis de localizar e estados que divergem entre telas. Configurações e os dois modos bloqueados foram verificados na mesma sessão.
+
+| Horário local aproximado | Tipo | Observação |
+| --- | --- | --- |
+| 15:16–15:17 | BUG | Serial: REC oculto visualmente foi exposto na árvore de acessibilidade. O painel do analisador abriu com zero amostras. |
+| 15:17–15:18 | BUG | MQTT: o estado vazio já exibia “Ao vivo” e Esc manteve Last Will aberto. |
+| 15:17–15:18 | NOTE | Bluetooth e Spy exibiram aviso de bloqueio. Configurações aplicou o tema claro, e foi possível retornar ao terminal. |
+| 15:18–15:19 | BUG | MQTT: conexão e assinatura funcionaram no broker local, o rodapé permaneceu “Pronto” e o tópico numérico gerou um gráfico com duas ações de fechamento. |
+| 15:19–15:20 | BUG | Uma captura de métricas iniciada no Dashboard apareceu no MQTT como “Gravando” e foi encerrada de lá. O resumo local confirmou modo `metrics` e oito amostras. |
+| 15:20–15:21 | NOTE | A publicação pelo botão Enviar apareceu na árvore. A alternância para HEX exibiu os bytes do payload. |
+| Depois de 15:21 | NOTE | Configurações retornou ao tema escuro, aplicou inglês e espanhol e voltou ao português na mesma instância. |
+
+O Terminal Serial e o analisador foram exercitados no estado desconectado. Conexão Serial, transmissão, DTR/RTS e gravação Serial com hardware ficaram na revisão de código. A COM3 exibida era alheia à bancada e permaneceu fechada. A sessão visual MQTT validou TCP local, assinatura, publicação, Explorer, HEX e abertura de gráfico. Modo TLS/mTLS/WS/WSS, erros, cópia real de dados, operações destrutivas e criação de perfil foram mapeados pelo código. Os três idiomas foram alternados nas Configurações, sem revisar todas as telas em cada idioma. Não houve validação no tamanho mínimo, em Linux/WebKitGTK, nem medição sistemática de contraste ou acessibilidade. As evidências brutas com nomes e caminhos locais permanecem na pasta temporária da instância.
+
+O frontend compilou com `npm run build`. O executável da sessão foi gerado por `cargo build --locked --release --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol`. Os 175 testes Node existentes passaram. A auditoria documenta o comportamento observado e as propostas para a implementação posterior.
+
+## Sequência de reorganização
+
+1. **Identificar estado e sessão.** Exibir tipo de captura, conexão do destino atual, destino dos arquivos e resultado. Critério: começar em Dashboard, navegar para MQTT e Serial e reconhecer a mesma sessão e seu efeito sem interpretar o caminho do arquivo.
+2. **Reagrupar ações por tarefa.** Em Serial, separar conexão/parâmetros de REC e da apresentação do terminal. Em MQTT, manter conexão e assinatura em primeiro plano, mover configuração TLS/LWT e diagnósticos para zonas claramente identificadas, e posicionar REC junto ao monitor. No Dashboard, distinguir telemetria instantânea de ações de bancada.
+3. **Corrigir semântica, foco e ações equivalentes.** Usar componentes de diálogo, expansão, alternância e seleção coerentes. Testar recolhimento e retorno de foco por teclado. Dar nomes que correspondam à limpeza de histórico, à remoção de gráficos e aos estados de captura.
+4. **Ajustar hierarquia visual e estados vazios.** Revisar os destinos provisórios, cabeçalhos, termos traduzidos, tamanhos de rótulos e layouts com menos espaço. Exercitar as jornadas nos dois temas, em 800 × 600 e no Linux.
+
+## Primeiros ajustes implementados
+
+- **Serial.** O botão Gravar log fica no cabeçalho do terminal, junto de Analisar dados. Durante o REC, aparece como Parar gravação e a dica mostra o caminho. O seletor de arquivo conserva a sugestão de nome do backend. As áreas Avançado e Outros dispositivos saem do foco e da árvore de acessibilidade ao recolher.
+- **Dashboard e MQTT.** O Dashboard tem a seção Capturas de bancada próxima ao topo. No MQTT, a faixa de captura fica abaixo da conexão. O botão de encerramento e o resumo identificam Métricas, MQTT ou Híbrida. O resumo de métricas mostra o modo e a duração.
+- **Dicas.** Navegação, cartões de dispositivos Serial, controles principais do terminal e ações de conexão e visualização MQTT passam a usar um componente comum. A dica acompanha o tema, abre por ponteiro ou foco de teclado, é dispensável com Esc e preserva quebras de linha da identificação do dispositivo. O componente posiciona a dica na área visível da janela.
+
+Na instância Windows/WebView2 de release, verifiquei a nova posição do REC, a abertura e o cancelamento do seletor de arquivo, o tooltip de navegação via Tab e Esc e o encerramento no MQTT de uma captura Métricas iniciada no Dashboard. A compilação do frontend e do executável release passou. Os 175 testes Node passaram, incluindo o teste que confere a passagem dos metadados USB para a dica. A gravação Serial com hardware permanece sem exercício neste ajuste.
+
+### Ajuda contextual
+
+Os botões de interrogação ficam ao lado do baud rate, no painel do analisador Serial, no seletor de transporte MQTT e nas áreas de captura do MQTT e do Dashboard. Os textos descrevem o que selecionar, que dados o recurso usa ou que arquivos produz. As dicas estão disponíveis em português, inglês e espanhol.
+
+O botão abre a ajuda por clique, toque, Enter ou Espaço. Um segundo acionamento, Esc ou clique fora fecha a dica. As dicas comuns continuam abrindo por ponteiro ou foco. A ajuda contextual usa o mesmo componente de dica e pode aparecer acima do botão quando falta espaço abaixo.
+
+Na build Windows/WebView2, abri os cinco pontos de ajuda e verifiquei a abertura por clique e Espaço, o fechamento com Esc, pelo segundo clique e ao mudar de controle. `npm run build`, a compilação Tauri de release e os 175 testes Node passaram.
+
+### Transições das dicas
+
+A dica automática aguarda 250 ms de ponteiro sobre o controle. A saída aguarda 120 ms, permitindo cruzar o espaço até a dica ou retornar ao controle. O foco de teclado e o acionamento do botão de ajuda não usam a espera de ponteiro. A entrada combina opacidade e deslocamento de 3 px em 160 ms. A saída dura 100 ms e pode ser revertida ao voltar ao controle. A interface respeita a preferência do sistema por movimento reduzido.
+
+Na build do frontend em Chromium no Windows, verifiquei passagem rápida que não abre a dica, transição com opacidade intermediária, travessia para a dica sem fechamento, retorno durante a saída, acionamento da ajuda por clique, clique fora, foco por Tab, Esc e preferência por movimento reduzido.
+
+A build Tauri de release também passou. No WebView2, abri a ajuda do baud rate e confirmei seu fechamento por Esc. Os 175 testes Node passaram.
+
+### Formatação das dicas
+
+As dicas aceitam texto simples ou linhas estruturadas com título em negrito, texto e cor opcional. O tema adapta o contraste de cada cor. Na ajuda de transporte MQTT, âmbar destaca os modos sem criptografia, verde identifica os modos criptografados e azul destaca o caminho WebSocket. As explicações de velocidade, analisador e capturas usam a mesma formatação. Nas portas Serial, produto, fabricante, VID, PID e dados disponíveis do catálogo têm rótulos em negrito e ficam em linhas próprias.
+
+Na build Chromium no Windows, conferi a separação vertical, o peso do texto e as três cores no tema claro e no escuro, além da regressão de abertura e fechamento. Confirmei a dica de transporte na janela WebView2 de release. O teste do cartão USB confirma que os metadados chegam ao tooltip em campos separados. O build do frontend, o build Tauri de release e os 175 testes Node passaram.

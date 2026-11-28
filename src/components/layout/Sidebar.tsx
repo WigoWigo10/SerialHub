@@ -6,6 +6,7 @@ import {
   RefreshCw,
   Usb,
   HelpCircle,
+  Loader2,
   Unplug,
   SlidersHorizontal,
   Clock,
@@ -25,6 +26,7 @@ import { Tooltip } from "../ui/Tooltip";
 import { HelpButton } from "../ui/HelpButton";
 
 const BAUD_RATES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
+const REFRESH_FEEDBACK_MS = 650;
 
 function portIcon(type: string) {
   if (type === "USB")       return <Usb size={18} />;
@@ -106,6 +108,8 @@ export function Sidebar() {
     return () => { current = false; };
   }, [needsUsbCatalog]);
   const [scanning, setScanning] = useState(false);
+  const [refreshFeedback, setRefreshFeedback] = useState(false);
+  const refreshTimer = useRef<number>();
   const parameters = useSettingsStore(state => state.serialParameters);
   const serialOperationPending = useSettingsStore(state => state.serialOperationPending);
   const serialDisconnectPending = useSettingsStore(state => state.serialDisconnectPending);
@@ -145,11 +149,24 @@ export function Sidebar() {
     }
   };
 
+  const refreshPorts = () => {
+    // Keep feedback visible for a full turn without holding the port scan open.
+    setRefreshFeedback(true);
+    window.clearTimeout(refreshTimer.current);
+    refreshTimer.current = window.setTimeout(() => setRefreshFeedback(false), REFRESH_FEEDBACK_MS);
+    void scanPorts();
+  };
+
   useEffect(() => {
     mounted.current = true;
     void scanPorts();
     const stop = listenSafely(receive => listen("ports-changed", receive), () => { void scanPorts(); });
-    return () => { mounted.current = false; scanVersion.current++; stop(); };
+    return () => {
+      mounted.current = false;
+      scanVersion.current++;
+      window.clearTimeout(refreshTimer.current);
+      stop();
+    };
   }, []);
 
   const open = (portName: string, config: typeof parameters) => invoke("open_port", {
@@ -185,6 +202,7 @@ export function Sidebar() {
     "w-full bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs rounded-md pl-2 pr-2 py-1 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 transition-colors";
   const labelClass =
     "text-[9px] text-slate-500 dark:text-slate-400 font-bold tracking-wider";
+  const showRefreshFeedback = scanning || refreshFeedback;
 
   return (
     <aside className="w-full h-full bg-white dark:bg-slate-900 flex flex-col overflow-hidden">
@@ -209,14 +227,15 @@ export function Sidebar() {
 
             <Tooltip text={t("refresh_list")} side="bottom">
               <button
-                onClick={scanPorts}
+                onClick={refreshPorts}
                 disabled={scanning}
+                aria-busy={scanning}
                 aria-label={t("refresh_list")}
-                className={`p-1.5 rounded transition-all flex items-center justify-center ${scanning ? "text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-500/10" : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800"}`}
+                className={`p-1.5 rounded transition-colors flex items-center justify-center ${showRefreshFeedback ? "text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-500/10" : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800"}`}
               >
                 <RefreshCw
                   size={16}
-                  className={scanning ? "animate-spin-smooth" : ""}
+                  className={showRefreshFeedback ? "motion-safe:animate-spin-smooth" : ""}
                 />
               </button>
             </Tooltip>
@@ -260,7 +279,9 @@ export function Sidebar() {
 
         <div
           id={`${controlsId}-advanced`}
-          hidden={!advancedMode}
+          className="serial-disclosure"
+          data-expanded={advancedMode}
+          {...(!advancedMode && { inert: "" })}
         >
           <div className="overflow-hidden">
             <div className="pt-3 mt-3 border-t border-slate-200 dark:border-slate-800/50 space-y-3">
@@ -408,7 +429,8 @@ export function Sidebar() {
               </div>
             </button>
 
-            <div id={`${controlsId}-other-ports`} hidden={!showOtherPorts}>
+            <div id={`${controlsId}-other-ports`} className="serial-disclosure" data-expanded={showOtherPorts}
+              {...(!showOtherPorts && { inert: "" })}>
               <div className="overflow-hidden">
                 <div className="pt-1 space-y-1">
                   {ports.filter(p => p.port_type !== "USB").map((port) => (
@@ -435,7 +457,10 @@ export function Sidebar() {
             aria-busy={serialDisconnectPending}
             className="w-full py-2 flex items-center justify-center gap-2 bg-red-600 hover:bg-red-500 text-white rounded-md text-sm font-medium transition-colors shadow-sm"
           >
-            <Unplug size={16} /> {t(serialDisconnectPending ? "serial_disconnecting" : "disconnect")}
+            {serialDisconnectPending
+              ? <Loader2 size={16} aria-hidden="true" className="motion-safe:animate-spin" />
+              : <Unplug size={16} aria-hidden="true" />}
+            {t(serialDisconnectPending ? "serial_disconnecting" : "disconnect")}
           </button>
         </div>
       )}

@@ -17,9 +17,11 @@ import "@xterm/xterm/css/xterm.css";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useLanguage } from "../../hooks/useLanguage";
 import { SerialPresentation, listenSafely } from "../../lib/serialPresentation";
+import { extendTerminalSelection } from "../../lib/terminalSelection";
 import toast from "react-hot-toast";
 import { SerialAnalyzer } from "../bench/SerialAnalyzer";
 import { SerialRecordButton } from "./SerialRecordButton";
+import { HelpButton } from "../ui/HelpButton";
 
 interface ZoomFeedback {
   visible: boolean;
@@ -130,15 +132,6 @@ export function TerminalArea() {
 
   }, [connected, activePort, isReceiving, tempMessage, t]);
 
-  const handleRedirectFocus = () => {
-    // Só redireciona se o usuário NÃO estiver selecionando texto
-    if (xtermRef.current?.hasSelection()) {
-      return;
-    }
-    // Dispara o evento que a CommandBar está ouvindo
-    window.dispatchEvent(new Event('terminal:focus-input'));
-  };
-
   useEffect(() => { showTimestampRef.current = showTimestamp; }, [showTimestamp]);
   useEffect(() => { viewModeRef.current = viewMode; }, [viewMode]);
   useEffect(() => { localEchoRef.current = localEcho; }, [localEcho]);
@@ -171,10 +164,10 @@ export function TerminalArea() {
       if (selection) {
           try {
             await navigator.clipboard.writeText(selection);
+            if (xtermRef.current !== term) return;
             setCopyFeedback(true);
             clearTimeout(copyTimeout.current);
             copyTimeout.current = setTimeout(() => setCopyFeedback(false), 2000);
-            term.clearSelection();
           } catch (error) { toast.error(String(error)); }
       }
   };
@@ -213,32 +206,26 @@ export function TerminalArea() {
     if (!terminalRef.current) return;
 
     const term = new Terminal({
-      cursorBlink: true,
+      cursorInactiveStyle: 'none',
+      cursorStyle: 'underline',
       fontSize: 14,
       fontFamily: '"JetBrains Mono", "Fira Code", monospace',
       theme: terminalTheme(useSettingsStore.getState().theme),
       minimumContrastRatio: 4.5,
       convertEol: true, 
       scrollback: 10000,
-      disableStdin: false, 
+      disableStdin: true,
     });
 
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.open(terminalRef.current);
+    term.textarea?.setAttribute('aria-readonly', 'true');
     xtermRef.current = term;
     fitAddonRef.current = fitAddon;
     
     const initialFit = setTimeout(() => { if (xtermRef.current === term) fitAddon.fit(); }, 100);
 
-    term.onKey((e) => {
-      // Ignora teclas de controle (como Ctrl+C para copiar)
-      const ev = e.domEvent;
-      if (!ev.ctrlKey && !ev.altKey && !ev.metaKey) {
-        handleRedirectFocus();
-      }
-    });
-    
     const resizeObserver = new ResizeObserver(() => {
       if (fitAddonRef.current) {
         try {
@@ -246,25 +233,70 @@ export function TerminalArea() {
         } catch (e) { /* ignore */ }
       }
     });
-  resizeObserver.observe(terminalRef.current);
-
-  xtermRef.current = term;
-  fitAddonRef.current = fitAddon;
+    resizeObserver.observe(terminalRef.current);
 
     const termElement = terminalRef.current;
     termElement.addEventListener('wheel', handleWheel, { passive: false });
     term.onScroll(() => checkPosition(term));
-    
+
+    let lineSelection: ReturnType<typeof extendTerminalSelection> | undefined;
+    const focusOutput = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      lineSelection = undefined;
+      term.focus();
+    };
+    termElement.addEventListener('click', focusOutput);
+
     term.attachCustomKeyEventHandler((event) => {
-        if (event.type !== 'keydown') return true;
-        if (event.ctrlKey && (event.key === 'c' || event.key === 'C')) {
-            const hasSelection = term.getSelection().length > 0;
-            if (event.shiftKey || hasSelection) {
-                copySelection(term);
-                return false;
-            }
+      if (event.type !== 'keydown' || event.isComposing) return true;
+      if (event.key === 'Tab') return false;
+      if (event.key === 'Escape' && term.hasSelection()) {
+        event.preventDefault();
+        lineSelection = undefined;
+        term.clearSelection();
+        return false;
+      }
+      if (!event.ctrlKey || event.altKey || event.metaKey) return true;
+
+      switch (event.key.toLowerCase()) {
+        case 'a': {
+          event.preventDefault();
+          term.selectAll();
+          const selected = term.getSelectionPosition();
+          lineSelection = selected ? { anchor: selected.start.y, active: selected.end.y } : undefined;
+          return false;
         }
-        return true;
+        case 'c':
+          if (!event.shiftKey && !term.hasSelection()) return true;
+          event.preventDefault();
+          void copySelection(term);
+          return false;
+        case 'arrowup':
+        case 'arrowdown': {
+          event.preventDefault();
+          const buffer = term.buffer.active;
+          const cursorLine = buffer.baseY + buffer.cursorY;
+          const lastTextLine = cursorLine > 0 && !buffer.getLine(cursorLine)?.translateToString(true)
+            ? cursorLine - 1 : cursorLine;
+          const selected = term.getSelectionPosition();
+          const current = selected && {
+            first: selected.start.y,
+            last: selected.end.x === 0 && selected.end.y > selected.start.y ? selected.end.y - 1 : selected.end.y,
+          };
+          const bottom = buffer.viewportY + term.rows - 1;
+          const { anchor, active } = lineSelection = extendTerminalSelection(
+            event.key === 'ArrowUp' ? -1 : 1,
+            { first: buffer.viewportY, last: bottom },
+            Math.max(lastTextLine, current?.last ?? 0), current, lineSelection,
+          );
+          term.selectLines(Math.min(anchor, active), Math.max(anchor, active));
+          if (active < buffer.viewportY) term.scrollToLine(active);
+          if (active > bottom) term.scrollToLine(active - term.rows + 1);
+          return false;
+        }
+        default:
+          return true;
+      }
     });
 
     const writePresented = (text: string) => {
@@ -290,6 +322,7 @@ export function TerminalArea() {
 
     return () => {
       termElement.removeEventListener('wheel', handleWheel);
+      termElement.removeEventListener('click', focusOutput);
       window.removeEventListener("terminal:clear", handleClear);
       window.removeEventListener("resize", handleResize);
       unlistenRx(); unlistenTx();
@@ -301,16 +334,26 @@ export function TerminalArea() {
     };
   }, []);
 
+  const outputLabel = t('terminal_output');
+  useEffect(() => {
+    xtermRef.current?.textarea?.setAttribute('aria-label', outputLabel);
+  }, [outputLabel]);
+
   return (
     <div 
         className="flex-1 bg-white dark:bg-slate-950 border-l border-slate-200 dark:border-slate-800 overflow-hidden relative flex flex-col group transition-colors duration-300"
-        onContextMenu={handleContextMenu}
     >
       
       <div className="min-h-9 shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-200 bg-slate-50/90 px-3 py-1 select-none backdrop-blur-sm z-10 transition-colors dark:border-slate-800 dark:bg-slate-900/80">
         <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
             <TerminalIcon size={14} />
             <span className="text-xs font-bold tracking-wide">{t('terminal_header')}</span>
+            <HelpButton topic={outputLabel} text={[
+              { label: 'Ctrl+A', text: t('terminal_select_all'), inline: true },
+              { label: 'Ctrl+↑ / Ctrl+↓', text: t('terminal_select_lines'), inline: true },
+              { text: t('terminal_select_mouse') },
+              { text: t('terminal_copy_selection') },
+            ]} />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -319,7 +362,7 @@ export function TerminalArea() {
             className="rounded px-2 py-1 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800">
             {t("serial_analyzer")}
           </button>
-          {copyFeedback && <div role="status" className="flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+          {copyFeedback && <div role="status" className="flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400 animate-in fade-in slide-in-from-bottom-2">
             <Check size={12} />
             <span>{t('copied')}</span>
           </div>}
@@ -337,13 +380,13 @@ export function TerminalArea() {
             </span>
             
             <div className={`${currentStatus.color}`}>
-              <currentStatus.icon size={14} className={currentStatus.animate ? "animate-pulse" : ""} />
+              <currentStatus.icon size={14} className={currentStatus.animate ? "motion-safe:animate-pulse" : ""} />
             </div>
 
             {/* Opcional: Uma bolinha piscando para indicar que tem uma ação pendente quando fechado */}
             {!isSidebarOpen && (
                <span className="flex h-1.5 w-1.5 relative ml-1">
-                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+                 <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-blue-500"></span>
                </span>
             )}
@@ -353,7 +396,7 @@ export function TerminalArea() {
 
       <div
         className="flex-1 relative p-1 pl-3 cursor-text" 
-        onClick={handleRedirectFocus}
+        onContextMenu={handleContextMenu}
       >
         <div
           ref={terminalRef}
@@ -365,6 +408,9 @@ export function TerminalArea() {
         </div>
         <div className={`absolute bottom-6 right-8 transition-all duration-300 transform z-50 ${showScrollBtn ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'}`}>
         <button 
+            type="button"
+            aria-label={t('terminal_scroll_end')}
+            tabIndex={showScrollBtn ? 0 : -1}
             onClick={scrollToBottomSmooth} 
             className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-200 p-3 rounded-full shadow-lg shadow-black/20 flex items-center justify-center transition-transform hover:scale-105 active:scale-95 cursor-pointer pointer-events-auto"
         >

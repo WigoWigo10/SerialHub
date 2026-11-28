@@ -62,7 +62,7 @@ const SecurityInput = ({
     <div className="flex justify-between">
       <label className="text-xs font-bold uppercase text-slate-500">{label}</label>
       {value && isValid === false && (
-        <span className="text-[10px] text-red-500 font-bold flex items-center gap-1 animate-pulse">
+        <span className="text-[10px] text-red-500 font-bold flex items-center gap-1 motion-safe:animate-pulse">
           <AlertCircle size={10} /> Arquivo não encontrado
         </span>
       )}
@@ -513,9 +513,9 @@ export function MqttPage() {
       >
         {/* --- BARRA DE STATUS SUPERIOR --- */}
         {activeProfileName && (
-          <div className="w-full bg-emerald-100/80 dark:bg-emerald-900/40 border-b border-emerald-200 dark:border-emerald-800/50 px-4 py-1 flex items-center justify-between animate-in slide-in-from-top-2 duration-200 rounded-t-lg">
+          <div className="w-full bg-emerald-100/80 dark:bg-emerald-900/40 border-b border-emerald-200 dark:border-emerald-800/50 px-4 py-1 flex items-center justify-between animate-in fade-in slide-in-from-top-2 rounded-t-lg">
             <div className="flex items-center gap-2">
-              <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <div className="w-2 h-2 rounded-full bg-emerald-500 motion-safe:animate-pulse" />
               <span className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-400 tracking-wider">
                 {t('mqtt_profile_active')}
               </span>
@@ -544,7 +544,7 @@ export function MqttPage() {
               <div className="relative z-50">
                 <button id="mqtt-profile" aria-label={t('mqtt_profile')} aria-expanded={showProfiles} onClick={() => setShowProfiles(!showProfiles)} disabled={isConnected || isConnecting} className={`h-[34px] w-full flex items-center justify-center rounded border transition-colors ${activeProfileName ? "border-emerald-300 text-emerald-600 bg-emerald-50 dark:bg-emerald-900/10" : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"}`}><BookMarked size={18} /></button>
                 {showProfiles && (
-                  <div className="absolute top-10 left-0 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl animate-in fade-in zoom-in-95 duration-100 z-[60]">
+                  <div className="absolute top-10 left-0 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl animate-in fade-in zoom-in-95 z-[60]">
                     <div className="p-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 flex justify-between items-center rounded-t-lg">
                       <span className="text-xs font-bold uppercase text-slate-500">{t('mqtt_saved_profiles')}</span>
                       <button onClick={handleOpenSaveModal} className="text-emerald-600 hover:text-emerald-500 text-xs flex items-center gap-1 font-bold"><Plus size={12}/> {t('mqtt_new_profile')}</button>
@@ -858,18 +858,18 @@ export function MqttPage() {
 
       {/* --- OVERLAY DE BLOQUEIO (LOADING) --- */}
       {isConnecting && monitor.phase !== 'failed' && (
-        <div className="absolute inset-0 z-50 bg-white/50 dark:bg-slate-900/50 backdrop-blur-sm flex flex-col items-center justify-center animate-in fade-in duration-300 cursor-wait">
+        <div className="absolute inset-0 z-50 bg-white/50 dark:bg-slate-900/50 backdrop-blur-sm flex flex-col items-center justify-center animate-in fade-in cursor-wait">
           
           {/* Card Central do Loading */}
           <div className="flex flex-col items-center gap-4 p-8 bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-100 dark:border-slate-700 transform scale-110">
             
             <div className="relative">
-              <div className="absolute inset-0 bg-blue-500 blur-xl opacity-20 rounded-full animate-pulse"></div>
-              <Loader2 size={48} className="text-blue-600 dark:text-blue-400 animate-spin relative z-10" />
+              <div className="absolute inset-0 bg-blue-500 blur-xl opacity-20 rounded-full motion-safe:animate-pulse"></div>
+              <Loader2 size={48} className="text-blue-600 dark:text-blue-400 motion-safe:animate-spin relative z-10" />
             </div>
             
             <div className="flex flex-col items-center gap-1">
-              <span className="font-bold text-lg text-slate-700 dark:text-slate-200 animate-pulse">
+              <span className="font-bold text-lg text-slate-700 dark:text-slate-200 motion-safe:animate-pulse">
                 {t(mqttSnapshot.status === 'stopping' ? 'mqtt_stopping_connection' : reserving && mqttSnapshot.status !== 'connecting' ? 'mqtt_reserving_connection' : 'mqtt_msg_connecting')}...
               </span>
               <span className="text-xs font-mono text-slate-400 bg-slate-100 dark:bg-slate-900 px-2 py-1 rounded">
@@ -891,7 +891,7 @@ export function MqttPage() {
 
       {/* --- MODAL DE SEGURANÇA --- */}
       {isSecurityModalOpen && (
-        <div className="absolute inset-0 bg-black/50 backdrop-blur-sm z-[70] flex items-center justify-center p-4 animate-in fade-in duration-200" onClick={cancelSecurityModal}>
+        <div className="absolute inset-0 bg-black/50 backdrop-blur-sm z-[70] flex items-center justify-center p-4 animate-in fade-in" onClick={cancelSecurityModal}>
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl w-full max-w-md p-6" onClick={e => e.stopPropagation()}>
               
             <div className="flex items-center justify-between mb-4">
@@ -967,7 +967,7 @@ export function MqttPage() {
       {/* MODAL SALVAR PERFIL */}
       {isSaveModalOpen && (
         <div
-          className="absolute inset-0 bg-black/50 backdrop-blur-sm z-[60] flex items-center justify-center p-4 animate-in fade-in duration-200"
+          className="absolute inset-0 bg-black/50 backdrop-blur-sm z-[60] flex items-center justify-center p-4 animate-in fade-in"
           onClick={() => setIsSaveModalOpen(false)}
         >
           <div
@@ -1018,7 +1018,7 @@ export function MqttPage() {
 
       {/* --- MODAL LWT --- */}
       {isLwtModalOpen && (
-        <div className="absolute inset-0 bg-black/50 backdrop-blur-sm z-[70] flex items-center justify-center p-4 animate-in fade-in duration-200" onClick={cancelLwtModal}>
+        <div className="absolute inset-0 bg-black/50 backdrop-blur-sm z-[70] flex items-center justify-center p-4 animate-in fade-in" onClick={cancelLwtModal}>
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl w-full max-w-sm p-6" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-3 text-purple-600 dark:text-purple-500">

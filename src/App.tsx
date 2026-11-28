@@ -29,7 +29,7 @@ const EmptyWorkspace = ({
   title: string;
   desc: string;
 }) => (
-  <div className="flex-1 flex flex-col items-center justify-center bg-slate-50/50 dark:bg-slate-900/50 text-slate-300 dark:text-slate-700 p-10 animate-in fade-in zoom-in-95 duration-300">
+  <div className="flex-1 flex flex-col items-center justify-center bg-slate-50/50 dark:bg-slate-900/50 text-slate-300 dark:text-slate-700 p-10 animate-in fade-in zoom-in-95">
     <div className="bg-slate-100 dark:bg-slate-800 p-6 rounded-full mb-4 shadow-sm">
       <Icon size={64} strokeWidth={1} />
     </div>
@@ -84,7 +84,7 @@ function App() {
 
         {/* === ÁREA DE SETTINGS === */}
         {isSettingsMode && (
-           <div className="flex-1 flex overflow-hidden bg-slate-50 dark:bg-slate-950 animate-in fade-in duration-200">
+           <div className="flex-1 flex overflow-hidden bg-slate-50 dark:bg-slate-950">
               <SettingsPage />
            </div>
         )}

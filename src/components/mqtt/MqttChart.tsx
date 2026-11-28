@@ -23,7 +23,7 @@ export function MqttChart({ topic, data, color = "#10b981", onClose, onStop }: M
   };
 
   return (
-    <div className="flex flex-col h-40 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm overflow-hidden shrink-0 animate-in fade-in slide-in-from-bottom-2 duration-300">
+    <div className="flex flex-col h-40 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm overflow-hidden shrink-0 animate-in fade-in slide-in-from-bottom-2">
       
       {/* Cabeçalho */}
       <div className="flex items-center justify-between px-3 py-1.5 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-800">

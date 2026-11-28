@@ -4,6 +4,7 @@ import {
   Terminal, Info, CheckCircle2, Github, ExternalLink 
 } from "lucide-react";
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { version } from "../../../src-tauri/tauri.conf.json";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useLanguage } from "../../hooks/useLanguage";
 
@@ -23,7 +24,7 @@ export function SettingsPage() {
   const { t } = useLanguage();
 
   return (
-    <div className="flex-1 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 h-full overflow-y-auto animate-in fade-in zoom-in-95 duration-200 transition-colors duration-300">
+    <div className="flex-1 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 h-full overflow-y-auto animate-in fade-in zoom-in-95 transition-colors duration-300">
       
       <div className="max-w-5xl mx-auto p-8 space-y-12">
 
@@ -38,7 +39,7 @@ export function SettingsPage() {
                 </p>
             </div>
             <div className="px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-500">
-                v1.2.1
+                v{version}
             </div>
         </div>
 

@@ -140,3 +140,29 @@ A build Tauri de release também passou. No WebView2, abri a ajuda do baud rate 
 As dicas aceitam texto simples ou linhas estruturadas com título em negrito, texto e cor opcional. O tema adapta o contraste de cada cor. Na ajuda de transporte MQTT, âmbar destaca os modos sem criptografia, verde identifica os modos criptografados e azul destaca o caminho WebSocket. As explicações de velocidade, analisador e capturas usam a mesma formatação. Nas portas Serial, produto, fabricante, VID, PID e dados disponíveis do catálogo têm rótulos em negrito e ficam em linhas próprias.
 
 Na build Chromium no Windows, conferi a separação vertical, o peso do texto e as três cores no tema claro e no escuro, além da regressão de abertura e fechamento. Confirmei a dica de transporte na janela WebView2 de release. O teste do cartão USB confirma que os metadados chegam ao tooltip em campos separados. O build do frontend, o build Tauri de release e os 175 testes Node passaram.
+
+### Animações e feedback das ações
+
+Uma enumeração rápida podia concluir antes de o ícone de Atualizar lista girar. O clique agora mantém o feedback visual por pelo menos 650 ms. A lista é atualizada assim que o backend responde e o botão volta a aceitar cliques ao terminar a consulta. Em consultas mais demoradas, o ícone continua girando enquanto houver trabalho pendente.
+
+Os painéis de configurações avançadas e de outros dispositivos voltaram a expandir e recolher suavemente. O acesso por teclado é removido no início do recolhimento. O terminal voltou a animar o aviso de cópia e mostra movimento apenas no ícone durante a gravação. A desconexão mostra um indicador de espera. As animações de entrada que não eram geradas pelo Tailwind ganharam regras para telas, seleções, gráficos e diálogos. Os efeitos respeitam a preferência por movimento reduzido.
+
+No Chromium no Windows, a verificação com IPC simulado cobriu enumeração imediata e lenta, expansão e recolhimento dos dois painéis, foco, gravação, cópia, desconexão, Configurações, Dashboard, diálogo Last Will e movimento reduzido. Na janela WebView2 de release, confirmei a rotação durante a enumeração local, a transição das configurações avançadas e a entrada de Configurações. `npm run build`, `cargo build --locked --release --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol` e os 175 testes Node passaram. A sessão WebView2 limitou-se à enumeração de portas. A validação no Linux permanece pendente.
+
+### Seleção no terminal Serial
+
+Clicar na saída mantém o foco no terminal. O campo de envio é acessado separadamente e mantém seus atalhos. Na saída, Ctrl+A seleciona o histórico que ainda está no buffer. Ctrl+↑ e Ctrl+↓ selecionam linhas em torno do ponto inicial, acompanham a extremidade da seleção ao rolar e reduzem o intervalo ao inverter o sentido. Arrastar seleciona texto, duplo clique marca uma palavra e Shift+clique estende a seleção. Ctrl+C e clique direito copiam sem desmarcar. Esc limpa a seleção. O botão de ajuda do cabeçalho apresenta os atalhos.
+
+No Chromium no Windows, com dados Serial e clipboard simulados, a verificação cobriu seleção de 88 linhas, incluindo linhas fora da área visível, extensão, inversão, rolagem, arraste, Shift+clique, duplo clique, cópia, Esc, navegação por Tab e seleção independente no campo de envio. `npm run build` e os 178 testes Node passaram. A operação com hardware, o clipboard nativo e a execução no Linux ficaram fora dessa verificação.
+
+### Verificação de Limpar Terminal
+
+O comando antigo `xterm.clear()` preservava a linha sob o cursor. Confirmei isso executando o método com uma linha final sem quebra. O commit `7ea6a76` passou a enfileirar `reset()` depois da saída já recebida, o que também apaga a linha atual.
+
+No Chromium no Windows, com IPC simulado, acionei Limpar Terminal com uma linha sem quebra, histórico de 180 linhas selecionado e rolado, redimensionamento e troca de escala, tela alternativa ANSI e rajada com saída enfileirada antes e depois do clique. A área visível, a rolagem e a seleção ficaram vazias após a limpeza. Ao receber novos dados, a seleção de todo o histórico retornou apenas a saída nova. `npm run build` passou. Este teste não cobriu WebView2 nativo, Linux ou hardware.
+
+### Versão 1.3.0
+
+O README e a seção Sobre descrevem monitoramento Serial e MQTT, gravação de sessões, análise ao vivo e telemetria. As telas de Bluetooth LE e Spy/Bridge indicam planejamento para a v1.4 ou posterior, sem data definida. O rodapé usa a versão fornecida pelo Tauri e compartilha com Configurações a mesma versão da configuração de build.
+
+No Windows, `npm run tauri build -- --bundles nsis --ci -- --locked` gerou `SerialHub_1.3.0_x64-setup.exe`. A janela WebView2 de release exibiu a versão no rodapé e em Configurações, a descrição de Sobre e o planejamento nos três idiomas. Os 178 testes Node e as verificações de animações, seleção e limpeza no Chromium passaram. O instalador foi gerado sem instalação, e a validação desta versão no Linux ficou pendente.

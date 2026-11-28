@@ -2,6 +2,18 @@
 @tailwind components;
 @tailwind utilities;
 
+.serial-disclosure {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 220ms ease, opacity 180ms ease;
+}
+
+.serial-disclosure[data-expanded="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
 .serialhub-tooltip {
   opacity: 0;
   transform: translate(var(--tooltip-x, 0px), var(--tooltip-y, 0px));
@@ -100,7 +112,31 @@ html.theme-animating *::after {
   background: #475569;
 }
 @layer utilities {
-  .animate-spin-smooth {
-    animation: spin 1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  @media (prefers-reduced-motion: no-preference) {
+    .animate-in {
+      animation: ui-enter 180ms ease-out;
+    }
+
+    .fade-in { --enter-opacity: 0; }
+    .zoom-in { --enter-scale: 0.85; }
+    .zoom-in-95 { --enter-scale: 0.95; }
+    .slide-in-from-top-2 { --enter-y: -0.5rem; }
+    .slide-in-from-bottom-2 { --enter-y: 0.5rem; }
+
+    .animate-settings {
+      animation: settings-turn 260ms ease-out;
+    }
   }
+}
+
+@keyframes ui-enter {
+  from {
+    opacity: var(--enter-opacity, 1);
+    transform: translateY(var(--enter-y, 0)) scale(var(--enter-scale, 1));
+  }
+}
+
+@keyframes settings-turn {
+  from { transform: rotate(-45deg); }
+  to { transform: rotate(0); }
 }

@@ -1,12 +1,13 @@
 ﻿import { useShallow } from "zustand/react/shallow";
 import { useState, useEffect } from "react";
 import { getVersion } from "@tauri-apps/api/app";
+import { version as configuredVersion } from "../../../src-tauri/tauri.conf.json";
 import { Wifi, WifiOff, Circle } from "lucide-react";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useLanguage } from "../../hooks/useLanguage";
 
 export function StatusBar() {
-  const [version, setVersion] = useState("1.2.1");
+  const [version, setVersion] = useState(configuredVersion);
   const [osName, setOsName] = useState("Unknown");
   
   const { isRecording, connected, activePort } = useSettingsStore(
@@ -19,7 +20,7 @@ export function StatusBar() {
   const { t } = useLanguage();
 
   useEffect(() => {
-    getVersion().then(v => setVersion(v)).catch(() => setVersion("Dev"));
+    getVersion().then(setVersion).catch(() => setVersion(configuredVersion));
 
     const userAgent = navigator.userAgent;
     if (userAgent.indexOf("Win") !== -1) setOsName("Windows");
@@ -44,7 +45,7 @@ export function StatusBar() {
       <div className="flex items-center gap-4">
         
         {isRecording && (
-            <div className="flex items-center gap-1 text-red-500 animate-pulse font-bold">
+            <div className="flex items-center gap-1 text-red-500 motion-safe:animate-pulse font-bold">
                 <Circle size={8} fill="currentColor" />
                 <span>REC</span>
             </div>

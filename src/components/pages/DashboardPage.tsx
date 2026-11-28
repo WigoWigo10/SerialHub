@@ -258,7 +258,7 @@ export function DashboardPage() {
   const hasNpu = !["", "none", "unknown", "-"].includes(stats.npu_name.trim().toLowerCase());
 
   return (
-    <div className="flex-1 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 h-full overflow-y-auto animate-in fade-in zoom-in-95 duration-200 transition-colors duration-300">
+    <div className="flex-1 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 h-full overflow-y-auto animate-in fade-in zoom-in-95 transition-colors duration-300">
       
       <div className="max-w-6xl mx-auto p-8 space-y-8">
         

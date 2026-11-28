@@ -89,6 +89,12 @@ export const translations = {
 
     // --- TERMINAL AREA ---
     terminal_header: 'TERMINAL',
+    terminal_output: 'Saída Serial',
+    terminal_select_all: 'Seleciona todo o histórico mantido no terminal.',
+    terminal_select_lines: 'Ajusta a seleção linha a linha.',
+    terminal_select_mouse: 'Arraste para selecionar texto. Use Shift + clique para estender a seleção.',
+    terminal_copy_selection: 'Ctrl+C ou clique direito copia a seleção. Esc limpa a seleção.',
+    terminal_scroll_end: 'Ir para o fim do terminal',
     copied: 'COPIADO',
     disconnected: 'Desconectado',
     receiving: 'Recebendo Dados...',
@@ -145,7 +151,7 @@ export const translations = {
     region_language: 'Região e Idioma',
     about: 'Sobre',
     about_subtitle: 'Ferramenta profissional para engenharia de sistemas embarcados.',
-    about_description: 'Nascido da experiência com ferramentas funcionais, porém antigas e travadas. Desenvolvido por iniciativa própria como uma alternativa Open Source fluida, moderna e interessante para desenvolvedores.',
+    about_description: 'Ferramenta de código aberto para desenvolvimento embarcado. Monitore portas Serial e tópicos MQTT, grave sessões, analise dados ao vivo e acompanhe a telemetria do computador durante os ensaios.',
     visit_repo: 'Repositório Oficial',
 
     // --- ACTIVITY BAR ---
@@ -165,16 +171,15 @@ export const translations = {
     ws_bluetooth_title: 'Workspace Bluetooth',
     ws_spy_title: 'Spy Bridge',
     ws_dashboard_title: 'Dashboard',
-    ws_construction_desc: 'Esta funcionalidade estará disponível em breve.',
     
     // Textos específicos das Sidebars Bloqueadas
     ble_manager: 'Gerenciador de Conexões BLE.',
     spy_desc_short: 'Interceptação Serial Bidirecional.',
     port_master: 'Porta A (Master)',
     port_slave: 'Porta B (Slave)',
-    feature_locked: 'Recurso Bloqueado',
-    feature_locked_desc_ble: 'O módulo Bluetooth LE estará disponível na versão Beta v1.2',
-    feature_locked_desc_spy: 'O modo Spy / Bridge estará disponível na versão Beta v1.2',
+    feature_locked: 'Recurso planejado',
+    feature_locked_desc_ble: 'O monitoramento Bluetooth LE está planejado para a v1.4 ou posterior.',
+    feature_locked_desc_spy: 'O monitoramento e a ponte entre duas portas Serial estão planejados para a v1.4 ou posterior.',
 
     // ALERTAS & OPÇÕES
     alert_pin_error: 'Falha ao definir pino (Porta fechada?)',
@@ -486,6 +491,12 @@ export const translations = {
 
     // --- TERMINAL AREA ---
     terminal_header: 'TERMINAL',
+    terminal_output: 'Serial output',
+    terminal_select_all: 'Selects all history retained in the terminal.',
+    terminal_select_lines: 'Adjusts the selection one line at a time.',
+    terminal_select_mouse: 'Drag to select text. Use Shift + click to extend the selection.',
+    terminal_copy_selection: 'Ctrl+C or right-click copies the selection. Esc clears it.',
+    terminal_scroll_end: 'Go to the end of the terminal',
     copied: 'COPIED',
     disconnected: 'Disconnected',
     receiving: 'Receiving Data...',
@@ -542,7 +553,7 @@ export const translations = {
     region_language: 'Region & Language',
     about: 'About',
     about_subtitle: 'Professional tool for embedded systems engineering.',
-    about_description: 'Born from experience with functional but old and laggy tools. Developed on personal initiative as a smooth, modern, Open Source alternative for developers.',
+    about_description: 'An open-source tool for embedded development. Monitor serial ports and MQTT topics, record sessions, analyze live data, and track host telemetry during bench tests.',
     visit_repo: 'Official Repository',
 
     // --- ACTIVITY BAR ---
@@ -562,16 +573,15 @@ export const translations = {
     ws_bluetooth_title: 'Bluetooth Workspace',
     ws_spy_title: 'Spy Bridge',
     ws_dashboard_title: 'Dashboard',
-    ws_construction_desc: 'This feature will be available soon.',
 
     // Locked Sidebars
     ble_manager: 'BLE Connection Manager.',
     spy_desc_short: 'Bidirectional Serial Interception.',
     port_master: 'Port A (Master)',
     port_slave: 'Port B (Slave)',
-    feature_locked: 'Feature Locked',
-    feature_locked_desc_ble: 'Bluetooth LE module will be available in Beta v1.2',
-    feature_locked_desc_spy: 'Spy / Bridge mode will be available in Beta v1.2',
+    feature_locked: 'Planned feature',
+    feature_locked_desc_ble: 'Bluetooth LE monitoring is planned for v1.4 or later.',
+    feature_locked_desc_spy: 'Monitoring and bridging two serial ports is planned for v1.4 or later.',
 
     // ALERTS & OPTIONS
     alert_pin_error: 'Failed to set pin (Port closed?)',
@@ -876,6 +886,12 @@ export const translations = {
 
     // --- TERMINAL AREA ---
     terminal_header: 'TERMINAL',
+    terminal_output: 'Salida serie',
+    terminal_select_all: 'Selecciona todo el historial disponible en el terminal.',
+    terminal_select_lines: 'Ajusta la selección línea por línea.',
+    terminal_select_mouse: 'Arrastra para seleccionar texto. Usa Mayús + clic para ampliar la selección.',
+    terminal_copy_selection: 'Ctrl+C o clic derecho copia la selección. Esc la borra.',
+    terminal_scroll_end: 'Ir al final del terminal',
     copied: 'COPIADO',
     disconnected: 'Desconectado',
     receiving: 'Recibiendo Datos...',
@@ -932,7 +948,7 @@ export const translations = {
     region_language: 'Región e Idioma',
     about: 'Acerca de',
     about_subtitle: 'Herramienta profesional para ingeniería de sistemas embebidos.',
-    about_description: 'Nacido de la experiencia con herramientas funcionales pero antiguas y lentas. Desarrollado por iniciativa propia como una alternativa Open Source fluida y moderna para desarrolladores.',
+    about_description: 'Herramienta de código abierto para desarrollo embebido. Supervisa puertos serie y temas MQTT, graba sesiones, analiza datos en directo y consulta la telemetría del equipo durante las pruebas.',
     visit_repo: 'Repositorio Oficial',
 
     // --- ACTIVITY BAR ---
@@ -952,16 +968,15 @@ export const translations = {
     ws_bluetooth_title: 'Espacio Bluetooth',
     ws_spy_title: 'Spy Bridge',
     ws_dashboard_title: 'Panel de Control',
-    ws_construction_desc: 'Esta función estará disponible pronto.',
 
     // Locked Sidebars
     ble_manager: 'Gestor de Conexiones BLE.',
     spy_desc_short: 'Interceptación Serie Bidireccional.',
     port_master: 'Puerto A (Maestro)',
     port_slave: 'Puerto B (Esclavo)',
-    feature_locked: 'Función Bloqueada',
-    feature_locked_desc_ble: 'El módulo Bluetooth LE estará disponible en Beta v1.2',
-    feature_locked_desc_spy: 'El modo Spy / Bridge estará disponible en Beta v1.2',
+    feature_locked: 'Función prevista',
+    feature_locked_desc_ble: 'La monitorización Bluetooth LE está prevista para la v1.4 o posterior.',
+    feature_locked_desc_spy: 'La monitorización y el puente entre dos puertos serie están previstos para la v1.4 o posterior.',
 
     // ALERTS & OPTIONS
     alert_pin_error: 'Fallo al definir pin (¿Puerto cerrado?)',

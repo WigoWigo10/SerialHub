@@ -116,9 +116,9 @@ export function ActivityBar() {
           `}
         >
           <Settings
-          size={24}
-          className=
-          {activityMode === 'SETTINGS' ? "animate-spin-slow" : ""} />
+            size={24}
+            className={activityMode === 'SETTINGS' ? "animate-settings" : ""}
+          />
         </button>
       </Tooltip>
     </div>

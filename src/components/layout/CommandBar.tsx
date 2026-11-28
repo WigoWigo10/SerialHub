@@ -90,15 +90,6 @@ export function CommandBar() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const handleFocusRequest = () => {
-      inputRef.current?.focus();
-    };
-
-    window.addEventListener('terminal:focus-input', handleFocusRequest);
-    return () => window.removeEventListener('terminal:focus-input', handleFocusRequest);
-  }, []);
-
-  useEffect(() => {
     const unlistenRx = listenSafely(receive => listen("serial-data", receive), () => {
       setRxActive(true); clearTimeout(rxTimeout.current);
       rxTimeout.current = window.setTimeout(() => setRxActive(false), 50);

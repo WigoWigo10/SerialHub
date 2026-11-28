@@ -3,7 +3,7 @@
   
   # SerialHub 🚀
 
-  **A high-performance, cross-platform serial monitor designed for embedded systems engineers.**
+  **A desktop monitor for serial and MQTT data, with live analysis and bench capture for embedded development.**
 
   [![Tauri Version](https://img.shields.io/badge/Tauri-v2.0-2496ED?logo=tauri&logoColor=white)](https://v2.tauri.app/)
   [![Rust](https://img.shields.io/badge/Rust-stable-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
@@ -19,25 +19,29 @@
 
 ## <a name="features"></a>✨ Why SerialHub?
 
-Most serial terminals are either outdated or resource-heavy. **SerialHub** solves this by combining a blazing-fast **Rust** backend with a modern, responsive interface. It doesn't just show data; it monitors your entire development environment.
+* **Serial terminal** with ANSI rendering, ASCII and HEX views, command history, DTR/RTS controls, and session logging. USB devices are identified by VID/PID when the system provides those identifiers.
+* **MQTT monitor** with TCP, TLS, WS and WSS, optional client certificates, a topic explorer, numeric charts, and recording to JSON Lines with the original payload bytes.
+* **Bench captures** with a metrics CSV and run summary. Hybrid capture groups Serial, MQTT and metrics and correlates messages that carry `run` and `seq`.
+* **Live Serial analysis** with a numeric-field chart from incoming JSON objects or delimited lines while the analyzer panel is open.
+* **Dashboard** with CPU and memory use, network rates, power and battery information where available, and Serial traffic counters.
+* **Desktop interface** with light and dark themes, contextual help, and English, Brazilian Portuguese, and Spanish translations.
 
-* **High Throughput:** Industrial-grade backend using **Intelligent Data Batching**. Handles high baud rates (e.g., 921600) without UI lag.
-* **Advanced Telemetry:** A dedicated **Hardware Dashboard** to monitor CPU, RAM, GPU, and even NPU usage, alongside real-time serial traffic stats.
-* **Developer First:** Built-in command history, HEX/ASCII views, DTR/RTS pin control, and session logging.
-* **Modern Stack:** Dark/Light modes, internationalization (EN/PT/ES), and a VS Code-inspired layout.
+### What's new in v1.3.0
+
+This version brings together the Serial and MQTT bench tools, device identification, the updated Dashboard, and the revised capture controls and help. In the Serial terminal, click the output to focus it. Use `Ctrl+A` to select retained history, `Ctrl+↑` or `Ctrl+↓` to select by line, and `Ctrl+C` to copy. The send field keeps its own selection and command history.
 
 ---
 
 ## <a name="showcase"></a>📸 Interface Preview
 
 ### 📊 Hardware & Telemetry Dashboard
-The dashboard provides a bird's-eye view of your host machine's vitals. Monitor CPU load, memory usage, and connection stability in real-time while you debug your firmware.
+Monitor host telemetry and Serial traffic from the Dashboard. Start a metrics or hybrid capture from the same screen.
 ![Dashboard Page](./docs/assets/SerialHub-DashboardPage.png)
 
 <br />
 
 ### 🖥️ Professional Serial Terminal
-Featuring a high-performance terminal engine based on `xterm.js`. Supports smooth zooming, ANSI colors, and smart data buffering to ensure no character is lost even at high speeds.
+The `xterm.js` terminal supports zooming, ANSI colors, scrollback selection, and batched updates from the Serial connection.
 ![Serial Terminal](./docs/assets/SerialHub-SerialPage.png)
 
 <br />
@@ -74,7 +78,7 @@ cd SerialHub
 
 2. **Install dependencies:**
 ```bash
-npm install
+npm ci
 ```
 
 
@@ -87,11 +91,13 @@ npm run tauri dev
 
 ### Building for Release
 
-To generate a standalone executable (`.exe`, `.deb`, `.AppImage`):
+Build with Tauri on the target platform to produce the executable and platform bundles:
 
 ```bash
 npm run tauri build
 ```
+
+Linux validation includes Ubuntu 24.04 on WSL2, with a `.deb` build and Serial tests. Desktop and USB validation on native Linux remain planned. [Linux validation notes](docs/paic/etapa-09-portabilidade-linux.md)
 
 ---
 
@@ -109,6 +115,9 @@ SerialHub/
 │   │   ├── commands/  # Rust Logic (Serial Port, Hardware Stats)
 │   │   └── lib.rs     # Tauri Plugin & Bridge configuration
 │   └── capabilities/  # Security permissions
+├── crates/
+│   ├── serialhub-core/ # Shared Serial operations
+│   └── serialhub-cli/  # Port listing and receive-only monitoring
 └── README.md
 
 ```
@@ -117,13 +126,12 @@ SerialHub/
 
 ## <a name="roadmap"></a>🗺️ Roadmap
 
-* [x] High-performance Serial Connection (Batching optimized)
-* [x] Hardware Telemetry Dashboard (CPU/RAM/GPU/NPU/Battery)
-* [x] Internationalization (EN, PT-BR, ES)
-* [x] Command History & Pin Control (DTR/RTS)
-* [ ] **v1.2:** Bluetooth Low Energy (BLE) Support
-* [ ] **v1.2:** Spy / Bridge Mode for dual-port sniffing
-* [ ] **v1.5:** Advanced Protocol Analyzer (Visual graphs from serial data)
+### Planned for v1.4 or later
+
+* [ ] Bluetooth Low Energy (BLE) monitoring.
+* [ ] Spy / Bridge mode for bidirectional monitoring and forwarding between two Serial ports.
+* [ ] Advanced Serial protocol analysis with configurable frames and decoding.
+* [ ] Native Linux desktop and USB validation.
 
 ---
 

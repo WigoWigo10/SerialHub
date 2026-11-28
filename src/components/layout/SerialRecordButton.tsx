@@ -37,10 +37,10 @@ export function SerialRecordButton() {
   return (
     <Tooltip text={isRecording ? [label, path].filter(Boolean).join("\n") : t("serial_record_help")} side="bottom">
       <button type="button" disabled={pending} aria-busy={pending} onClick={handleToggleRecord}
-        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium disabled:opacity-50 ${isRecording
+        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${isRecording
           ? "border-red-300 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
           : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"}`}>
-        {isRecording ? <Square size={12} aria-hidden="true" /> : <Circle size={12} aria-hidden="true" />}
+        {isRecording ? <Square size={12} aria-hidden="true" className="motion-safe:animate-pulse" /> : <Circle size={12} aria-hidden="true" />}
         {label}
       </button>
     </Tooltip>

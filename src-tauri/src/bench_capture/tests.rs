@@ -56,6 +56,18 @@ fn hybrid_records_preserve_bytes_and_correlate_fragmented_lines() {
     let summary = capture.stop(Some(&info.id)).unwrap().unwrap();
     assert_eq!(summary.mqtt_records, 4);
     assert_eq!(summary.serial_records, 3);
+    let selected = destination.0.join("copied capture");
+    fs::create_dir(&selected).unwrap();
+    fs::copy(
+        info.path.join(SUMMARY_FILENAME),
+        selected.join(SUMMARY_FILENAME),
+    )
+    .unwrap();
+    let reopened = read_summary(selected.clone()).unwrap();
+    let mut expected: Value =
+        serde_json::from_slice(&fs::read(info.path.join(SUMMARY_FILENAME)).unwrap()).unwrap();
+    expected["info"]["path"] = serde_json::to_value(selected).unwrap();
+    assert_eq!(serde_json::to_value(reopened).unwrap(), expected);
     let data = summary.correlation.unwrap();
     assert_eq!((data.paired, data.serial_only, data.mqtt_only), (1, 1, 1));
     assert_eq!(data.missing_in_both_inside_observed_ranges, 1);
@@ -98,6 +110,7 @@ fn mqtt_capture_flushes_an_idle_batch_before_stop() {
     assert_eq!(rows[0]["payload_bytes"], serde_json::json!([0, 255, 195]));
     assert_eq!(summary.mqtt_records, 1);
     assert_eq!(json_rows(&path), rows);
+    assert!(read_summary(info.path).unwrap().correlation.is_none());
 }
 
 #[test]
@@ -123,7 +136,26 @@ fn metrics_capture_samples_process_and_counts_without_writing_payloads() {
     assert_eq!(rows.last().unwrap()[11], "1");
     assert!(!info.path.join("mqtt.jsonl").exists());
     assert!(!info.path.join("serial.jsonl").exists());
+    assert_eq!(read_summary(info.path).unwrap().counts.serial_rx_bytes, 4);
     assert!(capture.start(&destination.0, Mode::Metrics).is_err());
+}
+
+#[test]
+fn history_rejects_missing_unfinished_foreign_and_oversized_summaries() {
+    let destination = Scratch::new();
+    let read = || read_summary(destination.0.clone()).err();
+    let path = destination.0.join(SUMMARY_FILENAME);
+    assert_eq!(read(), Some(SummaryReadError::Missing));
+
+    fs::write(&path, br#"{"info":{"id":"unfinished""#).unwrap();
+    assert_eq!(read(), Some(SummaryReadError::Invalid));
+    fs::write(&path, br#"{"run":"collector","paired":20}"#).unwrap();
+    assert_eq!(read(), Some(SummaryReadError::Invalid));
+    File::create(&path)
+        .unwrap()
+        .set_len(MAX_SUMMARY_BYTES + 1)
+        .unwrap();
+    assert_eq!(read(), Some(SummaryReadError::Invalid));
 }
 
 #[test]

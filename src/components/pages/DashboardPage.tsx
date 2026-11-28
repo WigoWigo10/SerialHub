@@ -13,6 +13,7 @@ import { useDisplayRefreshRate } from "../../hooks/useDisplayRefreshRate";
 import { DashboardRefreshRate, effectiveRefreshRate } from "../../lib/dashboardRefresh";
 import type { LanguageKey } from "../../i18n/translations";
 import { BenchCaptureControls } from "../bench/BenchCaptureControls";
+import { BenchCaptureHistory } from "../bench/BenchCaptureHistory";
 import { PowerCard, type PowerStatus } from "./PowerCard";
 
 interface SystemStats {
@@ -277,6 +278,7 @@ export function DashboardPage() {
         <section className="min-w-0 space-y-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
             <h2 className="text-sm font-semibold">{t("capture_section")}</h2>
             <BenchCaptureControls />
+            <BenchCaptureHistory />
         </section>
 
         <section className="space-y-4">

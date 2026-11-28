@@ -2,27 +2,14 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { useLanguage } from "../../hooks/useLanguage";
+import { captureModeLabels, type CaptureInfo, type CaptureMode, type CaptureSummary } from "../../lib/benchCapture";
 import { HelpButton } from "../ui/HelpButton";
 
-type CaptureMode = "metrics" | "mqtt" | "hybrid";
-const modeLabels = {
-  metrics: "capture_mode_metrics",
-  mqtt: "capture_mode_mqtt",
-  hybrid: "capture_mode_hybrid",
-} as const;
-
-interface CaptureInfo { id: string; path: string; mode: CaptureMode }
-interface Summary {
-  info: CaptureInfo;
-  duration_ms: number;
-  counts: { mqtt_messages: number; serial_queue_drops: number; mqtt_queue_drops: number };
-  correlation: { paired: number; serial_only: number; mqtt_only: number } | null;
-}
 interface CaptureStatus {
   active: CaptureInfo | null;
   busy: boolean;
   failed: boolean;
-  last: Summary | null;
+  last: CaptureSummary | null;
 }
 
 const button = "rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50";
@@ -76,7 +63,7 @@ export function BenchCaptureControls({ mqttOnly = false }: { mqttOnly?: boolean 
       <div className="flex flex-wrap items-center gap-2">
         {active ? (
           <button type="button" className={button} disabled={disabled} onClick={() => void run()}>
-            {t("capture_stop")} · {t(modeLabels[active.mode])}
+            {t("capture_stop")} · {t(captureModeLabels[active.mode])}
           </button>
         ) : mqttOnly ? (
           <button type="button" className={button} disabled={disabled} onClick={() => void run("mqtt")}>{t("capture_mqtt")}</button>
@@ -101,7 +88,7 @@ export function BenchCaptureControls({ mqttOnly = false }: { mqttOnly?: boolean 
       {!active && latest && (
         <div className="text-xs text-slate-600 dark:text-slate-400" aria-live="polite">
           <p className="break-all">{latest.info.path}</p>
-          <p>{t(modeLabels[latest.info.mode])} · {(latest.duration_ms / 1000).toFixed(1)} s
+          <p>{t(captureModeLabels[latest.info.mode])} · {(latest.duration_ms / 1000).toFixed(1)} s
             {latest.info.mode !== "metrics" && ` · MQTT ${latest.counts.mqtt_messages} · ${t("capture_drops")} ${latest.counts.serial_queue_drops + latest.counts.mqtt_queue_drops}`}
             {latest.correlation && ` · ${t("capture_paired")} ${latest.correlation.paired}`}
           </p>

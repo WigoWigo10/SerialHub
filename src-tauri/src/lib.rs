@@ -243,6 +243,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             display::display_refresh_rate,
             bench_capture::bench_capture_status,
+            bench_capture::read_bench_summary,
             bench_capture::start_bench_capture,
             bench_capture::stop_bench_capture,
             // Serial Port Commands

@@ -4,6 +4,7 @@ description = "Exposes SerialHub commands to the local main webview."
 commands.allow = [
   "display_refresh_rate",
   "bench_capture_status",
+  "read_bench_summary",
   "start_bench_capture",
   "stop_bench_capture",
   "list_ports",

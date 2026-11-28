@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
     fs::{self, File},
-    io::{self, BufWriter, Write},
+    io::{self, BufWriter, Read, Write},
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
     thread::{self, JoinHandle},
@@ -18,6 +18,8 @@ const MAX_LINE: usize = 8192;
 const MAX_PAIRS: usize = 100_000;
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const MQTT_FLUSH_INTERVAL: Duration = Duration::from_secs(1);
+const MAX_SUMMARY_BYTES: u64 = 256 * 1024;
+const SUMMARY_FILENAME: &str = "summary.json";
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,14 +38,14 @@ impl Mode {
     }
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Info {
     id: String,
     path: PathBuf,
     mode: Mode,
 }
 
-#[derive(Clone, Copy, Default, Serialize)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
 struct Counts {
     serial_rx_bytes: u64,
     serial_rx_chunks: u64,
@@ -56,7 +58,7 @@ struct Counts {
     ended_at: Option<Instant>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Summary {
     info: Info,
     duration_ms: u64,
@@ -487,7 +489,7 @@ fn write_capture(
         metrics_samples,
         correlation,
     };
-    let mut output = BufWriter::new(File::create_new(summary.info.path.join("summary.json"))?);
+    let mut output = BufWriter::new(File::create_new(summary.info.path.join(SUMMARY_FILENAME))?);
     serde_json::to_writer_pretty(&mut output, &summary)?;
     output.flush()?;
     Ok(summary)
@@ -509,7 +511,7 @@ struct Pair {
     mqtt_elapsed_us: Option<u64>,
 }
 
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct CorrelationSummary {
     paired: u64,
     serial_only: u64,
@@ -657,6 +659,53 @@ impl Correlation {
 #[tauri::command]
 pub fn bench_capture_status(state: tauri::State<'_, Capture>) -> Status {
     state.status()
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SummaryReadError {
+    Missing,
+    Unreadable,
+    Invalid,
+}
+
+fn read_summary(folder: PathBuf) -> Result<Summary, SummaryReadError> {
+    if !folder.is_absolute() {
+        return Err(SummaryReadError::Unreadable);
+    }
+    let path = folder.join(SUMMARY_FILENAME);
+    let metadata = fs::symlink_metadata(&path).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => SummaryReadError::Missing,
+        _ => SummaryReadError::Unreadable,
+    })?;
+    if !metadata.is_file() || metadata.len() > MAX_SUMMARY_BYTES {
+        return Err(SummaryReadError::Invalid);
+    }
+    let file = File::open(path).map_err(|_| SummaryReadError::Unreadable)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_SUMMARY_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| SummaryReadError::Unreadable)?;
+    if bytes.len() as u64 > MAX_SUMMARY_BYTES {
+        return Err(SummaryReadError::Invalid);
+    }
+    let mut summary: Summary =
+        serde_json::from_slice(&bytes).map_err(|_| SummaryReadError::Invalid)?;
+    if uuid::Uuid::parse_str(&summary.info.id).is_err()
+        || (summary.info.mode == Mode::Hybrid) != summary.correlation.is_some()
+    {
+        return Err(SummaryReadError::Invalid);
+    }
+    // A copied capture still describes the original run, but its current folder is the selected one.
+    summary.info.path = folder;
+    Ok(summary)
+}
+
+#[tauri::command]
+pub async fn read_bench_summary(folder: PathBuf) -> Result<Summary, SummaryReadError> {
+    tauri::async_runtime::spawn_blocking(move || read_summary(folder))
+        .await
+        .map_err(|_| SummaryReadError::Unreadable)?
 }
 
 #[tauri::command]

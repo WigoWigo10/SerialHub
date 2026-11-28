@@ -123,3 +123,9 @@ Nenhum equipamento físico/porta Serial foi aberto, driver instalado ou trust st
 Novos: `src-tauri/src/mqtt_session.rs`, `src-tauri/src/mqtt_session/tests.rs`, `src/lib/mqttSession.ts`, `src/lib/mqttCommands.ts`, `src/stores/mqttSessionStore.ts`, `src/hooks/useMqttSession.ts`, `tests/mqtt-session.test.mjs` e este registro.
 
 Integração: `commands/mqtt_cmd.rs`, `lib.rs`, `App.tsx`, `MqttPage.tsx`, traduções e teste de credenciais. No Cargo.toml, somente a feature de desenvolvimento `tokio/test-util` foi acrescentada para relógio virtual nos testes; nenhuma versão ou lockfile foi atualizado. Retenção, payload binário, reconexão automática e otimizações de desempenho permanecem fora do escopo.
+
+## Fechamento remoto e nova conexão em 28/11/2026
+
+No Windows, o teste `loopback_real_mqtt_connect_cancel_and_reconnect` passou a fechar o socket de uma sessão estabelecida, depois da entrega de mensagens. O serviço publicou o estado `Failed` para a sessão encerrada. O servidor de teste ficou disponível por 250 ms sem receber nova conexão. Após uma solicitação explícita, o serviço abriu uma sessão com outro identificador, recebeu CONNACK e enviou MQTT DISCONNECT no encerramento.
+
+O cenário foi executado por `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib` com o cliente MQTT real e um servidor de teste no loopback. A verificação cobre o backend. A retomada pela interface após uma queda física do Mosquitto continua pendente.

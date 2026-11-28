@@ -371,6 +371,8 @@ async fn loopback_real_mqtt_connect_cancel_and_reconnect() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let (received, wait_received) = oneshot::channel();
+    let (drop_connection, wait_drop_connection) = oneshot::channel();
+    let (waited, wait_for_idle) = oneshot::channel();
     let payloads = vec![
         b"42".to_vec(),
         (0u8..=255).collect(),
@@ -386,7 +388,7 @@ async fn loopback_real_mqtt_connect_cancel_and_reconnect() {
         assert_eq!(mqtt_frame(&mut first).await, 1);
         received.send(()).unwrap();
         assert_eq!(first.read(&mut [0]).await.unwrap(), 0);
-        // Second attempt: accept CONNECT and verify graceful MQTT DISCONNECT.
+        // Second attempt: deliver data, then close the transport from the broker.
         let (mut second, _) = listener.accept().await.unwrap();
         assert_eq!(mqtt_frame(&mut second).await, 1);
         second.write_all(&[0x20, 2, 0, 0]).await.unwrap();
@@ -408,7 +410,20 @@ async fn loopback_real_mqtt_connect_cancel_and_reconnect() {
             packet.extend_from_slice(&payload);
             second.write_all(&packet).await.unwrap();
         }
-        assert_eq!(mqtt_frame(&mut second).await, 14);
+        wait_drop_connection.await.unwrap();
+        drop(second);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(250), listener.accept())
+                .await
+                .is_err()
+        );
+        waited.send(()).unwrap();
+
+        // Third attempt: verify that an explicit reconnect and disconnect work.
+        let (mut third, _) = listener.accept().await.unwrap();
+        assert_eq!(mqtt_frame(&mut third).await, 1);
+        third.write_all(&[0x20, 2, 0, 0]).await.unwrap();
+        assert_eq!(mqtt_frame(&mut third).await, 14);
     });
     let prepare = move || -> Prepare {
         Box::new(move || {
@@ -467,8 +482,29 @@ async fn loopback_real_mqtt_connect_cancel_and_reconnect() {
         assert_eq!(json["payload_bytes"], serde_json::json!(expected));
         assert!(json.get("payload").is_none());
     }
+    drop_connection.send(()).unwrap();
+    let failed = tokio::time::timeout(Duration::from_secs(3), state(&mut notices, Status::Failed))
+        .await
+        .unwrap();
+    assert_eq!(failed.session_id, second);
+    assert!(failed.error.is_some());
+    tokio::time::timeout(Duration::from_secs(3), wait_for_idle)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(service.snapshot().status, Status::Failed);
+    let third = service.begin().await.unwrap().session_id;
+    assert!(third > second);
+    service.configure(third, prepare()).unwrap();
+    let reconnected = tokio::time::timeout(
+        Duration::from_secs(3),
+        state(&mut notices, Status::Connected),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reconnected.session_id, third);
     assert_eq!(
-        service.disconnect(second).await.unwrap().status,
+        service.disconnect(third).await.unwrap().status,
         Status::Disconnected
     );
     released(&service);

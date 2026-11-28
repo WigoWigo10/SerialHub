@@ -155,3 +155,15 @@ No Windows, a COM61 executou seis rodadas de 600 eventos a 20 Hz, com o firmware
 Não houve descartes na fila, falhas de publicação ou desconexões durante a emissão e a drenagem. Antes da primeira rodada, houve uma falha de conexão MQTT seguida de sucesso. A duração de cada rodada foi de cerca de 30 segundos de emissão. A estabilidade de uma sessão contínua e a recuperação diante de uma interrupção do broker permanecem sem medição neste lote.
 
 Em separado, `python -B -m unittest discover -s tests` passou nos 18 testes e `cargo test --locked --manifest-path src-tauri/Cargo.toml bench_capture::tests` passou nos quatro testes unitários de captura. O harness `python -B scripts/mqtt_loopback.py --mosquitto <executável local>` passou no teste do backend que gravou 620 payloads binários em `mqtt.jsonl` e no teste de conexão, assinatura, entrega em QoS 1 e LWT por TLS, mTLS, WS e WSS. Esses testes do backend usaram um Mosquitto separado no loopback, sem a ESP e sem a GUI.
+
+### Interrupção controlada do broker na ESP32-S3
+
+No ensaio `26cc71b9`, o Mosquitto dedicado foi interrompido após 100 publicações e voltou a aceitar conexões 4,33 s depois. A ESP mediu 4,43 s da detecção da queda MQTT até a reconexão. A interface Wi-Fi permaneceu associada e a Serial entregou os 600 eventos. O Mosquitto recebeu 543, e o assinante de referência Paho recebeu 518 após refazer a assinatura. Os 518 pares tinham os mesmos bytes na Serial e no MQTT.
+
+A publicação da sequência 101 falhou. As sequências 134–189 foram descartadas porque a fila da ESP encheu. O coletor também perdeu outras 25 sequências entre 102 e 126, durante a retomada. O cliente MQTT do SerialHub encerra a sessão em caso de erro fatal de I/O e precisa de uma nova conexão. O teste da placa usou Paho para observar a retomada no broker.
+
+### Visibilidade do REC MQTT durante a captura
+
+O escritor do SerialHub passou a esvaziar o buffer MQTT aproximadamente um segundo depois de receber o primeiro registro de cada lote pendente. O encerramento também esvazia qualquer saldo. Isso deixa `mqtt.jsonl` legível enquanto o REC está ativo e mantém as escritas agrupadas. O flush entrega os dados ao sistema operacional, sem uma sincronização física do arquivo a cada intervalo.
+
+No Windows, o teste em Rust de uma publicação isolada reproduziu o arquivo vazio antes da correção e passou depois. O harness `python -B scripts/mqtt_loopback.py --mosquitto <executável local>` confirmou os 620 registros binários no arquivo ainda com o REC ativo e comparou seus bytes após o encerramento.

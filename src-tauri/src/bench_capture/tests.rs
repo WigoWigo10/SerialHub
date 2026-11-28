@@ -75,6 +75,32 @@ fn hybrid_records_preserve_bytes_and_correlate_fragmented_lines() {
 }
 
 #[test]
+fn mqtt_capture_flushes_an_idle_batch_before_stop() {
+    let destination = Scratch::new();
+    let capture = Capture::default();
+    let info = capture.start(&destination.0, Mode::Mqtt).unwrap();
+    let path = info.path.join("mqtt.jsonl");
+    capture.mqtt(&message(1, [0, 255, 195]));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let rows = loop {
+        let rows = json_rows(&path);
+        if !rows.is_empty() || Instant::now() >= deadline {
+            break rows;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let active = capture.status().active.is_some();
+    let summary = capture.stop(Some(&info.id)).unwrap().unwrap();
+
+    assert!(active);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["payload_bytes"], serde_json::json!([0, 255, 195]));
+    assert_eq!(summary.mqtt_records, 1);
+    assert_eq!(json_rows(&path), rows);
+}
+
+#[test]
 fn metrics_capture_samples_process_and_counts_without_writing_payloads() {
     let destination = Scratch::new();
     let capture = Capture::default();
@@ -228,10 +254,25 @@ async fn mosquitto_transport_bench_capture() {
     })
     .await
     .unwrap();
+    let path = info.path.join("mqtt.jsonl");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while fs::read(&path)
+            .unwrap()
+            .iter()
+            .filter(|&&byte| byte == b'\n')
+            .count()
+            < total as usize
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("all MQTT records should be visible before stopping capture");
+    assert!(capture.status().active.is_some());
     let summary = capture.stop(Some(&info.id)).unwrap().unwrap();
     assert_eq!(summary.mqtt_records, total);
     assert_eq!(summary.counts.mqtt_queue_drops, 0);
-    let rows = json_rows(&info.path.join("mqtt.jsonl"));
+    let rows = json_rows(&path);
     for (i, record) in rows.iter().enumerate() {
         let mut expected = vec![0, 255];
         expected.extend_from_slice(&(i as u32).to_be_bytes());

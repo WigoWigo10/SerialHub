@@ -17,6 +17,7 @@ const QUEUE_LIMIT: usize = 64;
 const MAX_LINE: usize = 8192;
 const MAX_PAIRS: usize = 100_000;
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
+const MQTT_FLUSH_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -412,10 +413,15 @@ fn write_capture(
     let mut correlation = (info.mode == Mode::Hybrid).then(Correlation::default);
     let mut system = System::new();
     let mut next_sample = start;
+    let mut mqtt_flush_at: Option<Instant> = None;
     let mut serial_records = 0;
     let mut mqtt_records = 0;
     let mut metrics_samples = 0;
     let end = loop {
+        if mqtt_flush_at.is_some_and(|deadline| Instant::now() >= deadline) {
+            files.mqtt.as_mut().unwrap().flush()?;
+            mqtt_flush_at = None;
+        }
         if let Some(metrics) = &mut files.metrics {
             if Instant::now() >= next_sample {
                 let stamp = Stamp::now(start);
@@ -432,6 +438,9 @@ fn write_capture(
         } else {
             SAMPLE_INTERVAL
         };
+        let timeout = mqtt_flush_at.map_or(timeout, |deadline| {
+            timeout.min(deadline.saturating_duration_since(Instant::now()))
+        });
         match receiver.recv_timeout(timeout) {
             Ok(Record::Serial(record)) => {
                 json_line(files.serial.as_mut().unwrap(), &record)?;
@@ -442,6 +451,7 @@ fn write_capture(
             }
             Ok(Record::Mqtt(record)) => {
                 json_line(files.mqtt.as_mut().unwrap(), &record)?;
+                mqtt_flush_at.get_or_insert_with(|| Instant::now() + MQTT_FLUSH_INTERVAL);
                 mqtt_records += 1;
                 if let Some(tracker) = &mut correlation {
                     tracker.mqtt(&record);

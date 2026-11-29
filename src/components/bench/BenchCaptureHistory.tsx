@@ -7,7 +7,12 @@ import { captureModeLabels, type CaptureSummary } from "../../lib/benchCapture";
 import { useBenchHistoryStore } from "../../stores/benchHistoryStore";
 import { HelpButton } from "../ui/HelpButton";
 
-function SavedCapture({ summary, remove }: { summary: CaptureSummary; remove: () => void }) {
+function SavedCapture({ summary, disabled, relocate, remove }: {
+  summary: CaptureSummary;
+  disabled: boolean;
+  relocate: () => void;
+  remove: () => void;
+}) {
   const { t, language } = useLanguage();
   const { info, counts, correlation } = summary;
   const format = new Intl.NumberFormat(language);
@@ -45,8 +50,8 @@ function SavedCapture({ summary, remove }: { summary: CaptureSummary; remove: ()
           <h4 className="break-all text-xs font-semibold">{folderName}</h4>
           <p className="text-xs text-slate-600 dark:text-slate-400">{t(captureModeLabels[info.mode])}</p>
         </div>
-        <button type="button" aria-label={`${t("capture_history_remove")} ${folderName}`} onClick={remove}
-          className="shrink-0 rounded p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">
+        <button type="button" aria-label={`${t("capture_history_remove")} ${folderName}`} disabled={disabled} onClick={remove}
+          className="shrink-0 rounded p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800">
           <X size={14} aria-hidden="true" />
         </button>
       </div>
@@ -62,6 +67,10 @@ function SavedCapture({ summary, remove }: { summary: CaptureSummary; remove: ()
       {correlation?.identity_limit_reached && (
         <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">{t("capture_history_partial")}</p>
       )}
+      <button type="button" disabled={disabled} aria-label={`${t("capture_history_relocate")} · ${folderName}`} onClick={relocate}
+        className="mt-3 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">
+        {t("capture_history_relocate")}
+      </button>
     </article>
   );
 }
@@ -71,15 +80,24 @@ export function BenchCaptureHistory() {
   const summaries = useBenchHistoryStore(state => state.summaries);
   const add = useBenchHistoryStore(state => state.add);
   const remove = useBenchHistoryStore(state => state.remove);
+  const catalogError = useBenchHistoryStore(state => state.error);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<"missing" | "invalid" | "unreadable">();
+  const [error, setError] = useState<"missing" | "invalid" | "unreadable" | "mismatch">();
+  const feedback = error ?? catalogError;
 
-  async function openCapture() {
+  async function openCapture(expectedId?: string) {
     setPending(true);
     setError(undefined);
     try {
-      const folder = await open({ title: t("capture_history_open"), directory: true, multiple: false });
-      if (folder) add(await invoke<CaptureSummary>("read_bench_summary", { folder }));
+      const title = t(expectedId ? "capture_history_relocate" : "capture_history_open");
+      const folder = await open({ title, directory: true, multiple: false });
+      if (!folder) return;
+      const summary = await invoke<CaptureSummary>("read_bench_summary", { folder });
+      if (expectedId && expectedId !== summary.info.id) {
+        setError("mismatch");
+        return;
+      }
+      add(summary);
     } catch (cause) {
       setError(cause === "missing" || cause === "invalid" ? cause : "unreadable");
     } finally {
@@ -98,11 +116,12 @@ export function BenchCaptureHistory() {
           {t("capture_history_open")}
         </button>
       </div>
-      {error && <p role="alert" className="text-xs text-red-700 dark:text-red-400">{t(`capture_history_${error}`)}</p>}
+      {feedback && <p role="alert" className="text-xs text-red-700 dark:text-red-400">{t(`capture_history_${feedback}`)}</p>}
       {summaries.length > 0 && (
         <div className="grid gap-3 lg:grid-cols-2">
           {summaries.map(summary => (
-            <SavedCapture key={summary.info.id} summary={summary} remove={() => remove(summary.info.id)} />
+            <SavedCapture key={summary.info.id} summary={summary} disabled={pending}
+              relocate={() => void openCapture(summary.info.id)} remove={() => remove(summary.info.id)} />
           ))}
         </div>
       )}

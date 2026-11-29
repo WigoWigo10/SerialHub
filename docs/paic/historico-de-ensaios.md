@@ -1,6 +1,6 @@
 # PAIC — Histórico de ensaios de bancada
 
-O primeiro passo do mês 5 permite reabrir as capturas que o SerialHub encerrou. No Dashboard, em **Capturas de bancada → Histórico de ensaios**, o usuário escolhe a pasta que contém `summary.json`. É possível abrir mais de uma captura para comparação. A lista acompanha a janela até o aplicativo ser fechado. Remover uma captura da lista só afeta a visualização.
+O primeiro passo do mês 5 permite reabrir as capturas que o SerialHub encerrou. No Dashboard, em **Capturas de bancada → Histórico de ensaios**, o usuário escolhe a pasta que contém `summary.json`. É possível abrir mais de uma captura para comparação. Remover uma captura exclui apenas sua entrada do catálogo.
 
 ## Formato e proveniência
 
@@ -19,7 +19,11 @@ Os números vêm do resumo registrado no encerramento. Blocos Serial recebidos s
 | Versão do formato e do SerialHub | Identifica regras de leitura e a versão que produziu a captura. Deve ser opcional para os arquivos existentes. |
 | Contagens e correlação | Campos exibidos na comparação, com correlação opcional e indicador de resultado parcial. `summary.json` é a fonte dos contadores. |
 
-O próximo passo do catálogo é persistir esses metadados localmente e permitir relocalizar uma pasta. Os arquivos brutos permanecem na pasta de captura e podem ser conferidos independentemente do catálogo.
+## Persistência e relocalização
+
+O catálogo grava um JSON versionado no armazenamento local do perfil WebView, com UUID, pasta selecionada e os campos do resumo usados pela comparação. A lista é restaurada ao abrir o aplicativo, inclusive quando a pasta original estiver indisponível. Os arquivos originais continuam na pasta de captura. A data e a versão da captura permanecem opcionais na proposta para o banco. Os resumos atuais ainda não fornecem esses campos de forma explícita.
+
+**Localizar pasta novamente** abre o seletor para uma entrada do catálogo. A nova pasta precisa conter um resumo com o mesmo UUID. Após a leitura, o caminho e os contadores são atualizados juntos. Se o UUID divergir ou o arquivo estiver incompleto, a entrada anterior é preservada. Um catálogo com versão desconhecida ou formato inválido é preservado e a interface avisa sobre a falha. Alterações na lista só são exibidas após a escrita no armazenamento local.
 
 ## Verificação no Windows
 
@@ -27,4 +31,6 @@ Na janela WebView2 de release, reabri pelo seletor de pastas uma captura híbrid
 
 Também abri uma captura MQTT, reabri o mesmo UUID, cancelei a seleção, selecionei uma pasta sem resumo, naveguei entre telas e removi uma entrada da lista. A captura original permaneceu intacta. Os testes Rust cobriram resumos dos três modos, uma pasta copiada e arquivos ausentes, incompatíveis, incompletos e grandes demais.
 
-`npm run build`, os 178 testes Node e `cargo build --locked --release --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol` passaram. `cargo test --locked --manifest-path src-tauri/Cargo.toml` teve 56 aprovações e dois testes de broker marcados como ignorados pelo runner padrão. A verificação usou arquivos existentes e ficou concentrada no Windows. O catálogo persistente e a verificação no Linux continuam pendentes.
+`npm run build`, os 178 testes Node e `cargo build --locked --release --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol` passaram na etapa de reabertura. `cargo test --locked --manifest-path src-tauri/Cargo.toml` teve 56 aprovações e dois testes de broker marcados como ignorados pelo runner padrão. A verificação usou arquivos existentes e ficou concentrada no Windows.
+
+Para validar a persistência, usei a janela WebView2 de release com um perfil de teste. Importei uma cópia do resumo híbrido de novembro, fechei o aplicativo e movi a pasta de teste. Ao reabrir, os números permaneceram visíveis. A relocalização rejeitou o resumo MQTT de outro UUID e aceitou a nova pasta da captura correta. Reinícios adicionais confirmaram a atualização do caminho e a remoção da entrada. O hash do resumo permaneceu igual. Passaram o build do frontend, o build Windows de release e os 181 testes Node, incluindo armazenamento indisponível e catálogo inválido. A validação do catálogo no Linux continua pendente.

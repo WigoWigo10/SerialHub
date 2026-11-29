@@ -23,6 +23,7 @@
 * **MQTT monitor** with TCP, TLS, WS and WSS, optional client certificates, a topic explorer, numeric charts, and recording to JSON Lines with the original payload bytes.
 * **Bench captures** with a metrics CSV and run summary. Hybrid capture groups Serial, MQTT and metrics and correlates messages that carry `run` and `seq`.
 * **Live Serial analysis** with a numeric-field chart from incoming JSON objects or delimited lines while the analyzer panel is open.
+* **Bluetooth LE explorer** to scan for devices, connect, browse GATT services, and read characteristic values in HEX.
 * **Dashboard** with CPU and memory use, network rates, power and battery information where available, and Serial traffic counters.
 * **Desktop interface** with light and dark themes, contextual help, and English, Brazilian Portuguese, and Spanish translations.
 
@@ -67,6 +68,7 @@ Tailor the experience to your needs. Switch between English, Portuguese, and Spa
 - [Node.js](https://nodejs.org/) (^20.19.0 or >=22.12.0)
 - [Rust & Cargo](https://www.rust-lang.org/tools/install) (current stable toolchain)
 - WebView2 (Windows) or WebKitGTK (Linux)
+- A Bluetooth LE adapter for BLE operations. Linux uses BlueZ and requires the D-Bus development library to build the BLE backend (`libdbus-1-dev` on Ubuntu).
 
 ### Installation & Development
 1. **Clone the repository:**
@@ -128,7 +130,7 @@ SerialHub/
 
 ### Planned for v1.4 or later
 
-* [ ] Bluetooth Low Energy (BLE) monitoring.
+* [ ] Live Bluetooth LE notifications, recording, and comparison with Serial and MQTT captures.
 * [ ] Spy / Bridge mode for bidirectional monitoring and forwarding between two Serial ports.
 * [ ] Advanced Serial protocol analysis with configurable frames and decoding.
 * [ ] Native Linux desktop and USB validation.

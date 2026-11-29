@@ -46,6 +46,7 @@ mod serial_session;
 mod mqtt_session;
 mod serial_recording;
 mod bench_capture;
+mod ble;
 mod hardware;
 mod power;
 mod display;
@@ -61,7 +62,6 @@ use commands::mqtt_cmd;
 pub fn run() {
     let (failures, failure_receiver) = std::sync::mpsc::channel();
     tauri::Builder::default()
-        // .plugin(tauri_plugin_bluetooth::init()) // Desativado temporariamente
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .manage(SerialState {
@@ -74,6 +74,7 @@ pub fn run() {
         })
         .manage(mqtt_cmd::MqttState::default()) // <--- INICIALIZA O ESTADO MQTT
         .manage(bench_capture::Capture::default())
+        .manage(ble::Ble::default())
 
         .setup(move |app| {
             let mqtt_notifier = app.handle().clone();
@@ -246,6 +247,13 @@ pub fn run() {
             bench_capture::read_bench_summary,
             bench_capture::start_bench_capture,
             bench_capture::stop_bench_capture,
+            ble::ble_start_scan,
+            ble::ble_scan_status,
+            ble::ble_cancel_scan,
+            ble::ble_connect,
+            ble::ble_connected,
+            ble::ble_disconnect,
+            ble::ble_read,
             // Serial Port Commands
             commands::serial_cmd::list_ports,
             commands::serial_cmd::open_port,
@@ -272,6 +280,9 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(state) = app.try_state::<ble::Ble>() {
+                    tauri::async_runtime::block_on(state.shutdown());
+                }
                 if let Some(state) = app.try_state::<mqtt_cmd::MqttState>() {
                     tauri::async_runtime::block_on(state.service.shutdown());
                 }

@@ -3,7 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { startThemeSync } from "./lib/theme";
 import { Sidebar } from "./components/layout/Sidebar";
 import { SpySidebar } from "./components/layout/SpySidebar";
-import { BluetoothSidebar } from "./components/layout/BluetoothSidebar";
+import { BluetoothPage } from "./components/pages/BluetoothPage";
 import { TerminalArea } from "./components/layout/TerminalArea";
 import { CommandBar } from "./components/layout/CommandBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
@@ -13,7 +13,7 @@ import { DashboardPage } from "./components/pages/DashboardPage";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useLanguage } from "./hooks/useLanguage";
 import { Toaster } from "react-hot-toast";
-import { Bluetooth, Bug, ChevronRight } from "lucide-react";
+import { Bug, ChevronRight } from "lucide-react";
 import { useDataMonitor } from "./hooks/useDataMonitor";
 import { useSerialConnection } from "./hooks/useSerialConnection";
 import { useSerialRecording } from "./hooks/useSerialRecording";
@@ -71,6 +71,7 @@ function App() {
     isSidebarOpen &&
     activityMode !== "SETTINGS" &&
     activityMode !== "DASHBOARD" &&
+    activityMode !== "BLUETOOTH" &&
     activityMode !== "MQTT";
 
   return (
@@ -108,7 +109,6 @@ function App() {
               <div className="w-64 h-full flex flex-col">
                 {isSerialMode && <Sidebar />}
                 {activityMode === "SPY" && <SpySidebar />}
-                {activityMode === "BLUETOOTH" && <BluetoothSidebar />}
               </div>
             </div>
 
@@ -130,13 +130,9 @@ function App() {
                 </div>
               )}
 
-              {activityMode === "BLUETOOTH" && (
-                <EmptyWorkspace
-                  icon={Bluetooth}
-                  title={t("ws_bluetooth_title")}
-                  desc={t("feature_locked_desc_ble")}
-                />
-              )}
+              <div className={`h-full min-w-0 flex-1 ${activityMode === "BLUETOOTH" ? "flex" : "hidden"}`}>
+                <BluetoothPage showDevices={isSidebarOpen} />
+              </div>
 
               {activityMode === "SPY" && (
                 <EmptyWorkspace

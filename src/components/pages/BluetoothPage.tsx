@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Bluetooth, Loader2 } from "lucide-react";
 import { useLanguage } from "../../hooks/useLanguage";
 import type { LanguageKey } from "../../i18n/translations";
 import { toHex } from "../../lib/formatters";
 import { HelpButton } from "../ui/HelpButton";
+import { CollapsibleSidebar } from "../layout/CollapsibleSidebar";
 
 interface Device {
   id: number;
@@ -27,8 +28,23 @@ interface ScanResult {
 interface Connection {
   session: string;
   device: Device;
-  services: { uuid: string; characteristics: { id: number; uuid: string; readable: boolean }[] }[];
+  services: { uuid: string; characteristics: { id: number; uuid: string; readable: boolean; notifiable: boolean }[] }[];
 }
+
+interface NotificationBatch {
+  events: { sequence: number; characteristic_id: number; received_at_ms: number; value: number[] }[];
+  stream_ended: boolean;
+}
+
+interface LiveValue {
+  sequence: number;
+  time: number;
+  uuid: string;
+  service: string;
+  hex: string;
+}
+
+const LIVE_HISTORY_LIMIT = 100;
 
 const errorLabels = {
   no_adapter: "ble_no_adapter",
@@ -37,6 +53,8 @@ const errorLabels = {
   stale: "ble_stale",
   timeout: "ble_timeout",
   not_readable: "ble_not_readable",
+  not_notifiable: "ble_not_notifiable",
+  notification_stream_ended: "ble_notification_stream_ended",
   not_gatt: "ble_not_gatt",
   disconnected: "ble_disconnected",
   cleanup: "ble_cleanup",
@@ -82,15 +100,27 @@ function SignalStrength({ rssi, t }: { rssi: number | null; t: (key: LanguageKey
 }
 
 export function BluetoothPage({ showDevices }: { showDevices: boolean }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [scanId, setScanId] = useState<string>();
   const [discovery, setDiscovery] = useState<{ id: string; result: ScanResult }>();
   const [connection, setConnection] = useState<Connection>();
   const [reading, setReading] = useState<number>();
   const [values, setValues] = useState<Record<number, string>>({});
+  const [subscriptions, setSubscriptions] = useState<number[]>();
+  const [live, setLive] = useState<{ values: LiveValue[]; missed: number }>({ values: [], missed: 0 });
+  const [liveFailed, setLiveFailed] = useState(false);
+  const cursor = useRef(0);
   const [working, setWorking] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<unknown>();
+  const notificationsStarted = subscriptions !== undefined;
+  const listening = Boolean(subscriptions?.length);
+  const liveActive = Boolean(connection && listening && !liveFailed);
+  const showLive = live.values.length > 0 || connection?.services.some(service =>
+    service.characteristics.some(characteristic => characteristic.notifiable));
+  const timeFormat = useMemo(() => new Intl.DateTimeFormat(language, {
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+  }), [language]);
 
   useEffect(() => {
     if (!scanId) return;
@@ -143,6 +173,51 @@ export function BluetoothPage({ showDevices }: { showDevices: boolean }) {
     return () => { current = false; clearTimeout(timer); };
   }, [connection, working]);
 
+  useEffect(() => {
+    if (!connection || !notificationsStarted) return;
+    const sources = new Map(connection.services.flatMap(service => service.characteristics.map(characteristic => [
+      characteristic.id, { uuid: characteristic.uuid, service: service.uuid },
+    ] as const)));
+    let current = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const afterSequence = cursor.current;
+        const batch = await invoke<NotificationBatch>("ble_notifications", { sessionId: connection.session, afterSequence });
+        if (!current) return;
+        if (batch.events.length) {
+          const missed = batch.events[0].sequence - afterSequence - 1;
+          cursor.current = batch.events[batch.events.length - 1].sequence;
+          const values = batch.events.map(event => {
+            const source = sources.get(event.characteristic_id);
+            return {
+              sequence: event.sequence, time: event.received_at_ms,
+              uuid: source?.uuid ?? String(event.characteristic_id), service: source?.service ?? "",
+              hex: toHex(Uint8Array.from(event.value)),
+            };
+          });
+          setLive(previous => ({
+            values: [...previous.values, ...values].slice(-LIVE_HISTORY_LIMIT),
+            missed: previous.missed + missed,
+          }));
+        }
+        if (batch.stream_ended && listening) {
+          setLiveFailed(true);
+          setError("notification_stream_ended");
+          return;
+        }
+        if (listening) timer = setTimeout(poll, 250);
+      } catch (cause) {
+        if (current) {
+          setLiveFailed(true);
+          if (cause !== "stale") setError(cause);
+        }
+      }
+    };
+    void poll();
+    return () => { current = false; clearTimeout(timer); };
+  }, [connection, notificationsStarted, listening]);
+
   async function run(action: () => Promise<void>) {
     setWorking(true);
     setError(undefined);
@@ -166,6 +241,10 @@ export function BluetoothPage({ showDevices }: { showDevices: boolean }) {
     if (!discovery || scanId) return;
     const connected = await invoke<Connection>("ble_connect", { scanId: discovery.id, deviceId });
     setValues({});
+    setSubscriptions(undefined);
+    setLiveFailed(false);
+    cursor.current = 0;
+    setLive({ values: [], missed: 0 });
     setConnection(connected);
     setDiscovery(current => current?.id === discovery.id ? {
       ...current,
@@ -194,6 +273,15 @@ export function BluetoothPage({ showDevices }: { showDevices: boolean }) {
     }
   }
 
+  async function setNotifications(characteristicId: number, enabled: boolean) {
+    if (!connection) return;
+    await invoke("ble_set_notifications", { sessionId: connection.session, characteristicId, enabled });
+    if (enabled && !listening) setLiveFailed(false);
+    setSubscriptions(current => enabled
+      ? [...(current ?? []), characteristicId]
+      : current?.filter(id => id !== characteristicId));
+  }
+
   const errorKey = typeof error === "string" && Object.prototype.hasOwnProperty.call(errorLabels, error)
     ? errorLabels[error as keyof typeof errorLabels] : "ble_platform";
   const displayName = (device: Device) => device.name || (device.transport === "classic"
@@ -206,8 +294,8 @@ export function BluetoothPage({ showDevices }: { showDevices: boolean }) {
 
   return (
     <section aria-label={t("activity_bluetooth")} className="flex h-full min-w-0 flex-1 overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {showDevices && (
-        <aside className="flex w-64 shrink-0 flex-col gap-3 overflow-y-auto border-r border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+      <CollapsibleSidebar open={showDevices}>
+        <aside className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1">
               <h2 className="text-sm font-semibold">{t("ble_devices")}</h2>
@@ -268,7 +356,7 @@ export function BluetoothPage({ showDevices }: { showDevices: boolean }) {
             </section>
           ))}
         </aside>
-      )}
+      </CollapsibleSidebar>
 
       <div className="min-w-0 flex-1 space-y-4 overflow-y-auto p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -278,25 +366,65 @@ export function BluetoothPage({ showDevices }: { showDevices: boolean }) {
         {error !== undefined && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">{t(errorKey)}</p>}
         {!connection && <p className="text-sm text-slate-600 dark:text-slate-400">{t("ble_select_device")}</p>}
         {connection && <p role="status" className="text-sm font-medium text-emerald-700 dark:text-emerald-300">{[t("connected_status"), displayName(connection.device), connection.device.address].filter(Boolean).join(" · ")}</p>}
-        {working && reading === undefined && <p role="status" className="text-sm text-slate-600 dark:text-slate-400">{t("ble_working")}</p>}
+        {working && reading === undefined && !showLive && <p role="status" className="text-sm text-slate-600 dark:text-slate-400">{t("ble_working")}</p>}
+        {showLive && (
+          <section aria-labelledby="ble-live-title" className="flex h-44 flex-col gap-2 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <h2 id="ble-live-title" className="text-sm font-semibold">{t("ble_live_values")}</h2>
+              <span role="status" className="text-xs text-slate-600 dark:text-slate-400">
+                {t(working && reading === undefined ? "ble_working" : liveActive ? "ble_live_active"
+                  : notificationsStarted ? "ble_live_paused" : "ble_live_inactive")}
+              </span>
+            </div>
+            {live.missed > 0 && <p className="shrink-0 text-xs text-amber-800 dark:text-amber-300">{t("ble_live_missed")} {live.missed}</p>}
+            {live.values.length === 0 ? (
+              <p className="text-xs text-slate-600 dark:text-slate-400">{t(liveActive ? "ble_live_empty" : notificationsStarted ? "ble_live_no_values" : "ble_live_select")}</p>
+            ) : (
+              <ol aria-label={t("ble_live_values")} tabIndex={0} className="min-h-0 flex-1 space-y-2 overflow-y-auto text-xs">
+                {[...live.values].reverse().map(event => (
+                  <li key={event.sequence} className="rounded border border-slate-200 p-2 dark:border-slate-800">
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 break-all font-mono text-slate-600 dark:text-slate-400">
+                      <time dateTime={new Date(event.time).toISOString()}>{timeFormat.format(event.time)}.{String(event.time % 1000).padStart(3, "0")}</time>
+                      <span>{event.service} / {event.uuid}</span>
+                    </div>
+                    <p className="mt-1 break-all font-mono">{event.hex ? `HEX · ${event.hex}` : t("ble_empty_value")}</p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        )}
         {connection?.services.length === 0 && <p className="text-sm text-slate-600 dark:text-slate-400">{t("ble_no_services")}</p>}
         {connection?.services.map((service, index) => (
           <details open key={`${service.uuid}-${index}`} className="min-w-0 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
             <summary className="cursor-pointer break-all font-mono text-xs font-semibold" aria-label={`${t("ble_service")} ${service.uuid}`}>{service.uuid}</summary>
             {service.characteristics.length === 0 && <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">{t("ble_no_characteristics")}</p>}
-            {service.characteristics.map(characteristic => (
-              <div key={characteristic.id} className="mt-3 border-t border-slate-200 pt-2 dark:border-slate-800">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="break-all font-mono text-xs">{characteristic.uuid}</span>
-                  {characteristic.readable ? (
-                    <button type="button" className={button} disabled={working} aria-busy={reading === characteristic.id} onClick={() => void run(() => read(characteristic.id))}>
-                      {t(reading === characteristic.id ? "ble_reading" : "ble_read")}
-                    </button>
-                  ) : <span className="text-xs text-slate-600 dark:text-slate-400">{t("ble_unreadable")}</span>}
+            {service.characteristics.map(characteristic => {
+              const subscribed = subscriptions?.includes(characteristic.id) ?? false;
+              return (
+                <div key={characteristic.id} className="mt-3 border-t border-slate-200 pt-2 dark:border-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="break-all font-mono text-xs">{characteristic.uuid}</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {characteristic.readable && (
+                        <button type="button" className={button} disabled={working} aria-busy={reading === characteristic.id} onClick={() => void run(() => read(characteristic.id))}>
+                          {t(reading === characteristic.id ? "ble_reading" : "ble_read")}
+                        </button>
+                      )}
+                      {characteristic.notifiable && (
+                        <button type="button" className={button} disabled={working}
+                          aria-label={`${t(subscribed ? "ble_unsubscribe" : "ble_subscribe")} · ${characteristic.uuid}`}
+                          onClick={() => void run(() => setNotifications(characteristic.id, !subscribed))}>
+                          {t(subscribed ? "ble_unsubscribe" : "ble_subscribe")}
+                        </button>
+                      )}
+                      {!characteristic.readable && !characteristic.notifiable && <span className="text-xs text-slate-600 dark:text-slate-400">{t("ble_unreadable")}</span>}
+                    </div>
+                  </div>
+                  {values[characteristic.id] !== undefined && <p className="mt-2 break-all font-mono text-xs" aria-live="polite">{values[characteristic.id] ? `HEX · ${values[characteristic.id]}` : t("ble_empty_value")}</p>}
                 </div>
-                {values[characteristic.id] !== undefined && <p className="mt-2 break-all font-mono text-xs" aria-live="polite">{values[characteristic.id] ? `HEX · ${values[characteristic.id]}` : t("ble_empty_value")}</p>}
-              </div>
-            ))}
+              );
+            })}
           </details>
         ))}
       </div>

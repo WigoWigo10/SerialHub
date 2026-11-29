@@ -4,7 +4,7 @@ A aba Bluetooth LE permite buscar dispositivos, conectar a um deles, descobrir s
 
 ## Integração
 
-`btleplug` 0.13.5 usa WinRT no Windows e BlueZ no Linux. A biblioteca fica no backend Tauri e as operações permanecem na janela principal. O núcleo Serial e a CLI não dependem de BLE. A comunicação usa sete comandos IPC para iniciar, consultar e cancelar a busca, conectar, consultar o estado da conexão, desconectar e ler uma característica. Não é necessário associar o periférico a uma COM.
+`btleplug` 0.13.5 usa WinRT no Windows e BlueZ no Linux. A biblioteca fica no backend Tauri e as operações permanecem na janela principal. O núcleo Serial e a CLI não dependem de BLE. O IPC controla a busca, a sessão e as operações GATT. Não é necessário associar o periférico a uma COM.
 
 O resultado da busca é apresentado após o encerramento da coleta, que dura até oito segundos após o início da descoberta ou termina por cancelamento. As chamadas nativas têm limites separados para inicialização, encerramento e consulta dos dados. O cancelamento sinaliza a tarefa para encerrar a busca no sistema. O resultado é limitado a 128 dispositivos. A lista é local à busca e os identificadores usados pela GUI não servem como identidade persistente. No Linux, eventos de descoberta vindos apenas do cache inicial do BlueZ ficam fora da lista. O comportamento de descoberta depende dos eventos que o adaptador e a biblioteca expõem.
 
@@ -52,6 +52,22 @@ O backend mantém a última busca concluída com sucesso e seus identificadores 
 
 Em Chromium no Windows, com IPC simulado, foram verificados os cartões durante a busca, a preservação do mesmo cartão e de seus detalhes abertos após mudar de posição, a entrada e a remoção de resultados, o cancelamento, a falha e o uso dos identificadores da última lista válida ao conectar.
 
+### Recolhimento da barra de dispositivos
+
+A aba Bluetooth usa a mesma transição de largura e opacidade da barra lateral do monitor Serial. Os cartões permanecem montados e a barra fica inativa enquanto está recolhida. Com a preferência de movimento reduzido, a troca de largura é imediata.
+
+Em Chromium no Windows, com IPC simulado, foram conferidas as larguras intermediárias nos dois sentidos, a reabertura pelo botão lateral, a preservação de detalhes abertos e a preferência de movimento reduzido. `npm run build` e os 181 testes Node passaram.
+
+### Notificações GATT ao vivo
+
+As características compatíveis com `Notify` ou `Indicate` oferecem assinatura individual. O monitor exibe horário de recebimento no PC, UUIDs do serviço e da característica e os bytes originais em HEX. Parar a última assinatura preserva os valores já mostrados. A desconexão encerra o coletor e uma nova sessão inicia com histórico vazio. Se a API nativa falhar ao alterar a assinatura, o backend tenta encerrar a sessão para evitar deixar incerto o estado da assinatura remota.
+
+O IPC expõe `notifiable` na descoberta GATT. `ble_set_notifications` recebe o identificador da sessão e da característica. `ble_notifications` consulta os valores posteriores a uma sequência daquela sessão. A aplicação retém até 256 eventos recentes no backend e mostra até 100 na interface. A contagem de eventos que saíram do histórico antes de chegarem à tela cobre o buffer do SerialHub. A API de origem pode descartar eventos antes de entregá-los ao coletor. UUIDs duplicados dentro do mesmo serviço, quando expostos assim pela API, não são elegíveis para assinatura porque o evento nativo não identifica a instância da característica.
+
+Os testes Rust cobrem identificação, valores vazios, bytes binários e limites de retenção. Em Chromium no Windows com IPC simulado, foram conferidos assinatura, dois fluxos simultâneos, cancelamento independente, horário, HEX, contagem de eventos descartados, limite da tela e reinício do histórico em uma nova sessão. A entrega pelo rádio e pelo periférico físico segue pendente.
+
+Na revisão da interface de 29/11/2026, a versão anterior ocultava o monitor até a primeira assinatura e indicava **Recebendo** antes da chegada de dados. O painel agora aparece desde a conexão com uma característica compatível e distingue ausência de assinatura, assinatura ativa e monitoramento parado. A altura do painel é estável e o histórico tem rolagem própria. O ensaio em Chromium no Windows com IPC simulado falhou na versão anterior e passou após a edição. A posição do primeiro serviço permaneceu estável ao assinar e receber o primeiro valor. Uma janela de 760 × 560 manteve a rolagem do histórico. `npm run build` e os 181 testes Node passaram. O processo do aplicativo nativo respondeu no Windows, mas o canal da ferramenta de automação estava indisponível para observar a sessão do iPad.
+
 ## Continuidade
 
-O próximo ensaio físico pode usar uma ESP32-S3 ou C6 anunciando um serviço GATT de bancada e uma característica de leitura com bytes conhecidos. A comparação deve conferir o valor anunciado, o HEX lido e os estados antes e depois de desligar a placa. Notificações contínuas, escrita, gravação e correlação com Serial e MQTT pertencem aos próximos marcos.
+O próximo ensaio físico pode usar uma ESP32-S3 ou C6 anunciando um serviço GATT de bancada com leitura e notificações de bytes conhecidos. A comparação deve conferir o valor anunciado, o HEX lido e recebido e os estados antes e depois de desligar a placa. Escrita, gravação e correlação com Serial e MQTT pertencem aos próximos marcos.

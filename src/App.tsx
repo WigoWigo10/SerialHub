@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { startThemeSync } from "./lib/theme";
 import { Sidebar } from "./components/layout/Sidebar";
+import { CollapsibleSidebar } from "./components/layout/CollapsibleSidebar";
 import { SpySidebar } from "./components/layout/SpySidebar";
 import { BluetoothPage } from "./components/pages/BluetoothPage";
 import { TerminalArea } from "./components/layout/TerminalArea";
@@ -93,24 +94,10 @@ function App() {
         {/* === WORKSPACE PRINCIPAL (TERMINAL / MQTT / DASHBOARD) === */}
         <div className={`flex-1 flex overflow-hidden relative ${isSettingsMode ? 'hidden' : 'flex'}`}>
             
-            {/* Wrapper da Sidebar (Animação de Largura) */}
-            <div
-              className={`
-                transition-all duration-300 ease-[cubic-bezier(0.25,0.1,0.25,1.0)] 
-                overflow-hidden flex-shrink-0 
-                bg-white dark:bg-slate-900 
-                ${showSidebar 
-                  ? "w-64 opacity-100 border-r border-slate-200 dark:border-slate-800" 
-                  : "w-0 opacity-0 border-none"
-                }
-              `}
-            >
-              {/* Conteúdo da Sidebar com largura fixa para não esmagar */}
-              <div className="w-64 h-full flex flex-col">
-                {isSerialMode && <Sidebar />}
-                {activityMode === "SPY" && <SpySidebar />}
-              </div>
-            </div>
+            <CollapsibleSidebar open={showSidebar}>
+              {isSerialMode && <Sidebar />}
+              {activityMode === "SPY" && <SpySidebar />}
+            </CollapsibleSidebar>
 
             {/* Área de Conteúdo (Direita) */}
             <div className="flex-1 flex flex-col h-full overflow-hidden relative min-w-0 bg-slate-50 dark:bg-slate-950">

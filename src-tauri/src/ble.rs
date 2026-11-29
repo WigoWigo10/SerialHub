@@ -7,7 +7,7 @@ use btleplug::{
 };
 use futures_util::{stream, Stream, StreamExt};
 use serde::Serialize;
-use std::{cmp::Ordering, collections::HashSet, future::Future, time::Duration};
+use std::{cmp::Ordering, collections::HashSet, future::Future, sync::Arc, time::Duration};
 use tokio::{
     sync::{oneshot, Mutex},
     task::JoinHandle,
@@ -15,6 +15,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
+mod notifications;
 #[cfg(target_os = "windows")]
 mod windows_devices;
 
@@ -33,6 +34,8 @@ pub enum Error {
     Timeout,
     Platform,
     NotReadable,
+    NotNotifiable,
+    NotificationStreamEnded,
     NotGatt,
     Disconnected,
     Cleanup,
@@ -143,6 +146,7 @@ pub struct GattCharacteristic {
     id: usize,
     uuid: String,
     readable: bool,
+    notifiable: bool,
 }
 
 #[derive(Serialize)]
@@ -162,7 +166,26 @@ struct Session {
     id: String,
     peripheral: Peripheral,
     characteristics: Vec<Characteristic>,
+    notifications: Option<NotificationStream>,
     ready: bool,
+}
+
+struct NotificationStream {
+    inbox: Arc<parking_lot::Mutex<notifications::Inbox>>,
+    task: JoinHandle<()>,
+}
+
+impl NotificationStream {
+    async fn stop(self) {
+        self.task.abort();
+        let _ = self.task.await;
+    }
+}
+
+#[derive(Default, Serialize)]
+pub struct NotificationBatch {
+    events: Vec<notifications::Notification>,
+    stream_ended: bool,
 }
 
 #[derive(Default)]
@@ -348,7 +371,13 @@ impl State {
             {
                 return Err(Error::Cleanup);
             }
-            self.session = None;
+            if let Some(stream) = self
+                .session
+                .take()
+                .and_then(|session| session.notifications)
+            {
+                stream.stop().await;
+            }
         }
         Ok(())
     }
@@ -372,7 +401,15 @@ impl Ble {
                 let _ = task.await;
             }
         }
-        let _ = state.release_session().await;
+        if state.release_session().await.is_err() {
+            if let Some(stream) = state
+                .session
+                .take()
+                .and_then(|session| session.notifications)
+            {
+                stream.stop().await;
+            }
+        }
         state.scan = None;
         state.discovery = None;
     }
@@ -504,6 +541,7 @@ pub async fn ble_connect(
         id: session_id.clone(),
         peripheral: peripheral.clone(),
         characteristics: Vec::new(),
+        notifications: None,
         ready: false,
     });
     if let Err(error) = operation(async {
@@ -532,22 +570,24 @@ pub async fn ble_connect(
     }
 
     let session = state.session.as_mut().unwrap();
-    let services = peripheral
-        .services()
+    let discovered_services = peripheral.services();
+    session.characteristics = discovered_services
+        .iter()
+        .flat_map(|service| service.characteristics.iter().cloned())
+        .collect();
+    let mut ids = 0..;
+    let services = discovered_services
         .into_iter()
         .map(|service| GattService {
             uuid: service.uuid.to_string(),
             characteristics: service
                 .characteristics
                 .into_iter()
-                .map(|characteristic| {
-                    let result = GattCharacteristic {
-                        id: session.characteristics.len(),
-                        uuid: characteristic.uuid.to_string(),
-                        readable: characteristic.properties.contains(CharPropFlags::READ),
-                    };
-                    session.characteristics.push(characteristic);
-                    result
+                .map(|characteristic| GattCharacteristic {
+                    id: ids.next().unwrap(),
+                    uuid: characteristic.uuid.to_string(),
+                    readable: characteristic.properties.contains(CharPropFlags::READ),
+                    notifiable: notifications::supports(&session.characteristics, &characteristic),
                 })
                 .collect(),
         })
@@ -611,6 +651,92 @@ pub async fn ble_read(
         return Err(Error::Disconnected);
     }
     operation(session.peripheral.read(characteristic)).await
+}
+
+#[tauri::command]
+pub async fn ble_set_notifications(
+    ble: tauri::State<'_, Ble>,
+    session_id: String,
+    characteristic_id: usize,
+    enabled: bool,
+) -> Result<(), Error> {
+    let mut state = ble.0.lock().await;
+    let session = state
+        .session
+        .as_mut()
+        .filter(|session| session.ready && session.id == session_id)
+        .ok_or(Error::Stale)?;
+    let characteristic = session
+        .characteristics
+        .get(characteristic_id)
+        .ok_or(Error::Stale)?;
+    if !notifications::supports(&session.characteristics, characteristic) {
+        return Err(Error::NotNotifiable);
+    }
+    if session.notifications.is_none() {
+        if !enabled {
+            return Ok(());
+        }
+        let mut events = operation(session.peripheral.notifications()).await?;
+        let inbox = Arc::new(parking_lot::Mutex::new(notifications::Inbox::default()));
+        let receiver = inbox.clone();
+        let task = tokio::spawn(async move {
+            while let Some(event) = events.next().await {
+                receiver.lock().push(event);
+            }
+        });
+        session.notifications = Some(NotificationStream { inbox, task });
+    }
+    let stream = session.notifications.as_ref().unwrap();
+    if enabled && stream.task.is_finished() {
+        return Err(Error::NotificationStreamEnded);
+    }
+    if stream.inbox.lock().is_active(characteristic) == enabled {
+        return Ok(());
+    }
+
+    let result = if enabled {
+        // Route the first value even if it arrives before the peripheral acknowledges the CCCD write.
+        stream.inbox.lock().add(characteristic, characteristic_id);
+        operation(session.peripheral.subscribe(characteristic)).await
+    } else {
+        let result = operation(session.peripheral.unsubscribe(characteristic)).await;
+        if result.is_ok() {
+            stream.inbox.lock().remove(characteristic);
+        }
+        result
+    };
+    if let Err(error) = result {
+        // The remote subscription state may have changed before an error or timeout.
+        session.ready = false;
+        if let Some(stream) = session.notifications.take() {
+            stream.stop().await;
+        }
+        state.release_session().await?;
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn ble_notifications(
+    ble: tauri::State<'_, Ble>,
+    session_id: String,
+    after_sequence: u64,
+) -> Result<NotificationBatch, Error> {
+    let state = ble.0.lock().await;
+    let session = state
+        .session
+        .as_ref()
+        .filter(|session| session.ready && session.id == session_id)
+        .ok_or(Error::Stale)?;
+    Ok(match &session.notifications {
+        Some(stream) => NotificationBatch {
+            stream_ended: stream.task.is_finished(),
+            events: stream.inbox.lock().after(after_sequence),
+        },
+        None => NotificationBatch::default(),
+    })
 }
 
 #[cfg(test)]

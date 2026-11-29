@@ -254,6 +254,8 @@ pub fn run() {
             ble::ble_connected,
             ble::ble_disconnect,
             ble::ble_read,
+            ble::ble_set_notifications,
+            ble::ble_notifications,
             // Serial Port Commands
             commands::serial_cmd::list_ports,
             commands::serial_cmd::open_port,

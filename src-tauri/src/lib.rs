@@ -43,6 +43,7 @@ pub struct SerialState {
 }
 
 mod serial_session;
+mod serial_bridge;
 mod mqtt_session;
 mod serial_recording;
 mod bench_capture;
@@ -75,6 +76,7 @@ pub fn run() {
         .manage(mqtt_cmd::MqttState::default()) // <--- INICIALIZA O ESTADO MQTT
         .manage(bench_capture::Capture::default())
         .manage(ble::Ble::default())
+        .manage(serial_bridge::Bridge::default())
 
         .setup(move |app| {
             let mqtt_notifier = app.handle().clone();
@@ -256,6 +258,9 @@ pub fn run() {
             ble::ble_read,
             ble::ble_set_notifications,
             ble::ble_notifications,
+            serial_bridge::bridge_start,
+            serial_bridge::bridge_status,
+            serial_bridge::bridge_stop,
             // Serial Port Commands
             commands::serial_cmd::list_ports,
             commands::serial_cmd::open_port,
@@ -282,6 +287,9 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(bridge) = app.try_state::<serial_bridge::Bridge>() {
+                    bridge.shutdown();
+                }
                 if let Some(state) = app.try_state::<ble::Ble>() {
                     tauri::async_runtime::block_on(state.shutdown());
                 }

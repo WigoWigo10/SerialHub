@@ -5,11 +5,8 @@ use crate::SerialState;
 use serialhub_core::{
     DataBits, FlowControl, Parity, SerialConfig, SerialConnection, SerialPortInfo, StopBits,
 };
-use std::io::Read;
-use std::io::Write;
 use std::path::Path;
-use std::sync::atomic::Ordering;
-use std::thread;
+#[cfg(test)]
 use std::time::Duration;
 use tauri::{command, AppHandle, Emitter, Manager, State};
 
@@ -30,6 +27,9 @@ pub fn open_port(
     state: State<'_, SerialState>,
 ) -> Result<String, String> {
     let mut session = state.session.lock().map_err(|_| "Lock fail")?;
+    if app.state::<crate::serial_bridge::Bridge>().reserved() {
+        return Err("Encerre a ponte Serial antes de abrir o monitor.".into());
+    }
     let stopped = session.stop();
     let _ = app.emit("serial-connection-state", session.snapshot());
     stopped?;
@@ -87,7 +87,7 @@ pub fn open_port(
 }
 
 // Keep the GUI's previous fallback rules at the presentation boundary.
-fn gui_config(
+pub(crate) fn gui_config(
     port_name: String,
     baud_rate: u32,
     data_bits: u8,
@@ -244,78 +244,6 @@ pub fn stop_recording(app: AppHandle, state: State<'_, SerialState>) -> Result<(
 #[command]
 pub fn serial_recording_state(state: State<'_, SerialState>) -> Result<RecordingSnapshot, String> {
     Ok(state.recording.lock().map_err(|_| "Lock fail")?.snapshot())
-}
-
-#[allow(dead_code)]
-#[command]
-pub fn start_spy_bridge(
-    app: AppHandle,
-    port_a_name: String,
-    port_b_name: String,
-    baud_rate: u32,
-    state: State<'_, SerialState>,
-) -> Result<String, String> {
-    let mut session = state.session.lock().map_err(|_| "Lock fail")?;
-    session.stop()?;
-    let mut config_a = SerialConfig::new(port_a_name, baud_rate);
-    config_a.timeout = Duration::from_millis(10);
-    let mut config_b = SerialConfig::new(port_b_name, baud_rate);
-    config_b.timeout = Duration::from_millis(10);
-    let port_a = SerialConnection::open(&config_a).map_err(|e| format!("Falha porta A: {}", e))?;
-    let port_b = SerialConnection::open(&config_b).map_err(|e| format!("Falha porta B: {}", e))?;
-    let mut port_a_read = port_a.try_clone().map_err(|e| e.to_string())?;
-    let mut port_b_write = port_b.try_clone().map_err(|e| e.to_string())?;
-    let mut port_b_read = port_b.try_clone().map_err(|e| e.to_string())?;
-    let mut port_a_write = port_a.try_clone().map_err(|e| e.to_string())?;
-    let keep_running = session.start(port_a, config_a.port_name.clone())?;
-
-    let app_handle1 = app.clone();
-    let keep_running1 = keep_running.clone();
-
-    session.workers.push(thread::spawn(move || {
-        let mut buf = [0u8; 1024];
-        loop {
-            if !keep_running1.load(Ordering::Acquire) {
-                break;
-            }
-
-            if let Ok(n) = port_a_read.read(&mut buf) {
-                if !keep_running1.load(Ordering::Acquire) {
-                    break;
-                }
-                if n > 0 {
-                    let data = &buf[..n];
-                    let _ = app_handle1.emit("spy-data-a", data);
-                    let _ = port_b_write.write_all(data);
-                }
-            }
-        }
-    }));
-
-    let app_handle2 = app.clone();
-    let keep_running2 = keep_running.clone();
-
-    session.workers.push(thread::spawn(move || {
-        let mut buf = [0u8; 1024];
-        loop {
-            if !keep_running2.load(Ordering::Acquire) {
-                break;
-            }
-
-            if let Ok(n) = port_b_read.read(&mut buf) {
-                if !keep_running2.load(Ordering::Acquire) {
-                    break;
-                }
-                if n > 0 {
-                    let data = &buf[..n];
-                    let _ = app_handle2.emit("spy-data-b", data);
-                    let _ = port_a_write.write_all(data);
-                }
-            }
-        }
-    }));
-
-    Ok("Spy Mode Iniciado".to_string())
 }
 
 #[cfg(test)]

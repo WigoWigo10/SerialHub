@@ -3,7 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { startThemeSync } from "./lib/theme";
 import { Sidebar } from "./components/layout/Sidebar";
 import { CollapsibleSidebar } from "./components/layout/CollapsibleSidebar";
-import { SpySidebar } from "./components/layout/SpySidebar";
+import { BridgePage } from "./components/pages/BridgePage";
 import { BluetoothPage } from "./components/pages/BluetoothPage";
 import { TerminalArea } from "./components/layout/TerminalArea";
 import { CommandBar } from "./components/layout/CommandBar";
@@ -14,32 +14,12 @@ import { DashboardPage } from "./components/pages/DashboardPage";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useLanguage } from "./hooks/useLanguage";
 import { Toaster } from "react-hot-toast";
-import { Bug, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useDataMonitor } from "./hooks/useDataMonitor";
 import { useSerialConnection } from "./hooks/useSerialConnection";
 import { useSerialRecording } from "./hooks/useSerialRecording";
 import { useMqttSession } from "./hooks/useMqttSession";
 import { MqttPage } from "./components/pages/MqttPage";
-
-const EmptyWorkspace = ({
-  icon: Icon,
-  title,
-  desc,
-}: {
-  icon: any;
-  title: string;
-  desc: string;
-}) => (
-  <div className="flex-1 flex flex-col items-center justify-center bg-slate-50/50 dark:bg-slate-900/50 text-slate-300 dark:text-slate-700 p-10 animate-in fade-in zoom-in-95">
-    <div className="bg-slate-100 dark:bg-slate-800 p-6 rounded-full mb-4 shadow-sm">
-      <Icon size={64} strokeWidth={1} />
-    </div>
-    <h1 className="text-2xl font-bold text-slate-400 dark:text-slate-600 mb-2">
-      {title}
-    </h1>
-    <p className="text-sm font-mono max-w-md text-center opacity-75">{desc}</p>
-  </div>
-);
 
 function App() {
   const { activityMode, isSidebarOpen, setSidebarOpen } = useSettingsStore(
@@ -73,6 +53,7 @@ function App() {
     activityMode !== "SETTINGS" &&
     activityMode !== "DASHBOARD" &&
     activityMode !== "BLUETOOTH" &&
+    activityMode !== "SPY" &&
     activityMode !== "MQTT";
 
   return (
@@ -96,7 +77,6 @@ function App() {
             
             <CollapsibleSidebar open={showSidebar}>
               {isSerialMode && <Sidebar />}
-              {activityMode === "SPY" && <SpySidebar />}
             </CollapsibleSidebar>
 
             {/* Área de Conteúdo (Direita) */}
@@ -121,13 +101,9 @@ function App() {
                 <BluetoothPage showDevices={isSidebarOpen} />
               </div>
 
-              {activityMode === "SPY" && (
-                <EmptyWorkspace
-                  icon={Bug}
-                  title={t("ws_spy_title")}
-                  desc={t("feature_locked_desc_spy")}
-                />
-              )}
+              <div className={`h-full min-w-0 flex-1 ${activityMode === "SPY" ? "flex" : "hidden"}`}>
+                <BridgePage visible={activityMode === "SPY"} showPorts={isSidebarOpen} />
+              </div>
             </div>
         </div>
       </div>

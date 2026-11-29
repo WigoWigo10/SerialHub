@@ -23,6 +23,7 @@
 * **MQTT monitor** with TCP, TLS, WS and WSS, optional client certificates, a topic explorer, numeric charts, and recording to JSON Lines with the original payload bytes.
 * **Bench captures** with a metrics CSV and run summary. Hybrid capture groups Serial, MQTT and metrics and correlates messages that carry `run` and `seq`.
 * **Live Serial analysis** with a numeric-field chart from incoming JSON objects or delimited lines while the analyzer panel is open.
+* **Serial bridge** with independent settings for two ports, bidirectional byte forwarding, and separate receive and forwarding counters.
 * **Bluetooth LE explorer** to scan for devices, connect, browse GATT services, and read or monitor characteristic values in HEX.
 * **Dashboard** with CPU and memory use, network rates, power and battery information where available, and Serial traffic counters.
 * **Desktop interface** with light and dark themes, contextual help, and English, Brazilian Portuguese, and Spanish translations.
@@ -131,7 +132,7 @@ SerialHub/
 ### Planned for v1.4 or later
 
 * [ ] Bluetooth LE writes, recording, and comparison with Serial and MQTT captures.
-* [ ] Spy / Bridge mode for bidirectional monitoring and forwarding between two Serial ports.
+* [ ] Serial bridge traffic timeline and recording, and a passive Spy mode.
 * [ ] Advanced Serial protocol analysis with configurable frames and decoding.
 * [ ] Native Linux desktop and USB validation.
 

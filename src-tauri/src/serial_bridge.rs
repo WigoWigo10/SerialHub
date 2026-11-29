@@ -5,17 +5,27 @@ use crate::{
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use serialhub_core::{SerialConfig, SerialConnection};
+use serialhub_core::{FlowControl, SerialConfig, SerialConnection};
 use std::{
+    collections::VecDeque,
     io::{self, Read, Write},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager};
+
+mod recording;
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +77,63 @@ struct Direction {
     forwarded: u64,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Bridge,
+    Spy,
+}
+
+const SPY_HISTORY_LIMIT: usize = 96;
+
+#[derive(Clone, Serialize)]
+struct SpyChunk {
+    sequence: u64,
+    side: &'static str,
+    received_at_ms: u64,
+    bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+struct SpyHistory {
+    sequence: u64,
+    chunks: VecDeque<SpyChunk>,
+}
+
+#[derive(Serialize)]
+pub struct SpyBatch {
+    chunks: Vec<SpyChunk>,
+    overwritten: u64,
+}
+
+impl SpyHistory {
+    fn push(&mut self, side: &'static str, bytes: &[u8]) {
+        self.sequence += 1;
+        if self.chunks.len() == SPY_HISTORY_LIMIT {
+            self.chunks.pop_front();
+        }
+        self.chunks.push_back(SpyChunk {
+            sequence: self.sequence,
+            side,
+            received_at_ms: now_ms(),
+            bytes: bytes.to_vec(),
+        });
+    }
+
+    fn after(&self, sequence: u64) -> SpyBatch {
+        SpyBatch {
+            chunks: self
+                .chunks
+                .iter()
+                .filter(|chunk| chunk.sequence > sequence)
+                .cloned()
+                .collect(),
+            overwritten: self.sequence - self.chunks.len() as u64,
+        }
+    }
+}
+
 #[derive(Clone, Serialize)]
 struct Fault {
     side: &'static str,
@@ -83,18 +150,22 @@ pub struct Snapshot {
     a_to_b: Direction,
     b_to_a: Direction,
     fault: Option<Fault>,
+    mode: Mode,
+    recording: Option<recording::RecordingStatus>,
 }
 
 #[derive(Default)]
 struct Progress {
     directions: [Direction; 2],
     fault: Option<Fault>,
+    spy: SpyHistory,
 }
 
 #[derive(Default)]
 struct TransferState {
     running: AtomicBool,
     progress: Mutex<Progress>,
+    recording: Mutex<Option<recording::Recorder>>,
 }
 
 impl TransferState {
@@ -102,11 +173,22 @@ impl TransferState {
         self.progress.lock().fault.get_or_insert(fault);
         self.running.store(false, Ordering::Release);
     }
+
+    fn record(&self, received_at_ms: u64, source: &'static str, bytes: &[u8], forwarded: usize) {
+        if let Some(recorder) = self.recording.lock().as_ref() {
+            recorder.push(recording::Chunk {
+                received_at_ms,
+                source,
+                bytes: bytes.to_vec(),
+                forwarded,
+            });
+        }
+    }
 }
 
 fn forward(
     mut reader: impl Read,
-    mut writer: impl Write,
+    mut writer: Option<impl Write>,
     transfer: &TransferState,
     direction: usize,
 ) -> Result<(), Fault> {
@@ -135,12 +217,25 @@ fn forward(
                 })
             }
         };
-        transfer.progress.lock().directions[direction].received += count as u64;
+        let received_at_ms = now_ms();
+        {
+            let mut progress = transfer.progress.lock();
+            progress.directions[direction].received += count as u64;
+            if writer.is_none() {
+                progress.spy.push(source, &buffer[..count]);
+            }
+        }
+        let Some(writer) = writer.as_mut() else {
+            transfer.record(received_at_ms, source, &buffer[..count], 0);
+            continue;
+        };
         if !transfer.running.load(Ordering::Acquire) {
+            transfer.record(received_at_ms, source, &buffer[..count], 0);
             break;
         }
-        let sent = transmit(&mut writer, &buffer[..count]);
+        let sent = transmit(writer, &buffer[..count]);
         transfer.progress.lock().directions[direction].forwarded += sent.accepted as u64;
+        transfer.record(received_at_ms, source, &buffer[..count], sent.accepted);
         if let Some(error) = sent.error {
             return Err(Fault {
                 side: target,
@@ -154,7 +249,7 @@ fn forward(
 
 fn spawn_direction(
     reader: impl Read + Send + 'static,
-    writer: impl Write + Send + 'static,
+    writer: Option<impl Write + Send + 'static>,
     transfer: Arc<TransferState>,
     direction: usize,
 ) -> io::Result<(JoinHandle<()>, mpsc::Sender<()>)> {
@@ -172,9 +267,9 @@ fn spawn_direction(
                 Ok(Ok(())) => {}
                 Ok(Err(fault)) => transfer.fail(fault),
                 Err(_) => transfer.fail(Fault {
-                    side: if direction == 0 { "A → B" } else { "B → A" },
+                    side: if direction == 0 { "A" } else { "B" },
                     operation: "worker",
-                    message: "Serial bridge worker terminated".into(),
+                    message: "Serial worker terminated".into(),
                 }),
             }
         })?;
@@ -199,38 +294,69 @@ impl Drop for Session {
 struct State {
     session: Option<Session>,
     snapshot: Snapshot,
+    spy: SpyHistory,
 }
 
 impl State {
-    fn start(&mut self, a: SerialConfig, b: SerialConfig) -> Result<Snapshot, String> {
+    fn start(
+        &mut self,
+        mut a: SerialConfig,
+        mut b: SerialConfig,
+        mode: Mode,
+        recording_path: Option<String>,
+    ) -> Result<Snapshot, String> {
         if same_port(&a.port_name, &b.port_name) {
             return Err("same_port".into());
         }
         if self.status().running {
             return Err("bridge_busy".into());
         }
+        if mode == Mode::Spy {
+            a.flow_control = FlowControl::None;
+            b.flow_control = FlowControl::None;
+        }
         let port_a = SerialConnection::open(&a).map_err(|error| format!("A: {error}"))?;
         let port_b = SerialConnection::open(&b).map_err(|error| format!("B: {error}"))?;
-        let read_a = port_a.try_clone().map_err(|error| format!("A: {error}"))?;
-        let read_b = port_b.try_clone().map_err(|error| format!("B: {error}"))?;
+        let ((read_a, write_b), (read_b, write_a)) = match mode {
+            Mode::Spy => ((port_a, None), (port_b, None)),
+            Mode::Bridge => {
+                let read_a = port_a.try_clone().map_err(|error| format!("A: {error}"))?;
+                let read_b = port_b.try_clone().map_err(|error| format!("B: {error}"))?;
+                ((read_a, Some(port_b)), (read_b, Some(port_a)))
+            }
+        };
         let transfer = Arc::new(TransferState::default());
         let mut session = Session {
             transfer: transfer.clone(),
             workers: Vec::with_capacity(2),
         };
-        let (worker, start_a) = spawn_direction(read_a, port_b, transfer.clone(), 0)
+        let (worker, start_a) = spawn_direction(read_a, write_b, transfer.clone(), 0)
             .map_err(|error| format!("A → B: {error}"))?;
         session.workers.push(worker);
-        let (worker, start_b) = spawn_direction(read_b, port_a, transfer.clone(), 1)
+        let (worker, start_b) = spawn_direction(read_b, write_a, transfer.clone(), 1)
             .map_err(|error| format!("B → A: {error}"))?;
         session.workers.push(worker);
+        let id = uuid::Uuid::new_v4().to_string();
+        if let Some(path) = recording_path {
+            let recorder = recording::Recorder::start(path, &id, mode, &a.port_name, &b.port_name)
+                .map_err(|error| {
+                    if error.kind() == io::ErrorKind::AlreadyExists {
+                        "recording_exists".to_owned()
+                    } else {
+                        error.to_string()
+                    }
+                })?;
+            *transfer.recording.lock() = Some(recorder);
+        }
         self.snapshot = Snapshot {
-            id: Some(uuid::Uuid::new_v4().to_string()),
+            id: Some(id),
             running: true,
             port_a: a.port_name,
             port_b: b.port_name,
+            mode,
             ..Snapshot::default()
         };
+        self.spy = SpyHistory::default();
         transfer.running.store(true, Ordering::Release);
         self.session = Some(session);
         let _ = start_a.send(());
@@ -243,7 +369,13 @@ impl State {
             if !session.transfer.running.load(Ordering::Acquire) {
                 return self.stop();
             }
-            self.snapshot_progress(&session.transfer.clone());
+            let transfer = session.transfer.clone();
+            self.snapshot_progress(&transfer);
+            self.snapshot.recording = transfer
+                .recording
+                .lock()
+                .as_ref()
+                .map(recording::Recorder::status);
         }
         self.snapshot.clone()
     }
@@ -259,9 +391,22 @@ impl State {
             let transfer = session.transfer.clone();
             drop(session);
             self.snapshot_progress(&transfer);
+            self.spy = std::mem::take(&mut transfer.progress.lock().spy);
+            let recorder = transfer.recording.lock().take();
+            self.snapshot.recording = recorder.map(recording::Recorder::finish);
             self.snapshot.running = false;
         }
         self.snapshot.clone()
+    }
+
+    fn spy_traffic(&self, id: &str, after_sequence: u64) -> Result<SpyBatch, String> {
+        if self.snapshot.id.as_deref() != Some(id) || self.snapshot.mode != Mode::Spy {
+            return Err("bridge_stale".into());
+        }
+        Ok(match &self.session {
+            Some(session) => session.transfer.progress.lock().spy.after(after_sequence),
+            None => self.spy.after(after_sequence),
+        })
     }
 }
 
@@ -283,6 +428,8 @@ pub async fn bridge_start(
     app: AppHandle,
     a: PortSettings,
     b: PortSettings,
+    mode: Option<Mode>,
+    recording_path: Option<String>,
 ) -> Result<Snapshot, String> {
     let a = a.config()?;
     let b = b.config()?;
@@ -293,7 +440,26 @@ pub async fn bridge_start(
         if session.snapshot().connected {
             return Err("serial_busy".into());
         }
-        app.state::<Bridge>().0.lock().start(a, b)
+        app.state::<Bridge>()
+            .0
+            .lock()
+            .start(a, b, mode.unwrap_or_default(), recording_path)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn spy_traffic(
+    app: AppHandle,
+    id: String,
+    after_sequence: u64,
+) -> Result<SpyBatch, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Bridge>()
+            .0
+            .lock()
+            .spy_traffic(&id, after_sequence)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -336,12 +502,125 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    fn recording_path() -> String {
+        std::env::temp_dir()
+            .join(format!("serialhub-pty-{}.jsonl", uuid::Uuid::new_v4()))
+            .into_os_string()
+            .into_string()
+            .unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn check_recording(path: &str, mode: &str, a: &[u8], b: &[u8]) {
+        let contents = std::fs::read_to_string(path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let rows: Vec<serde_json::Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows[0]["mode"], mode);
+        assert_eq!(rows.last().unwrap()["type"], "end");
+        assert_eq!(rows.last().unwrap()["dropped_chunks"], 0);
+        for (side, expected) in [("A", a), ("B", b)] {
+            let mut bytes = Vec::new();
+            let mut forwarded = 0;
+            for row in rows.iter().filter(|row| row["source"] == side) {
+                bytes.extend(serde_json::from_value::<Vec<u8>>(row["bytes"].clone()).unwrap());
+                forwarded += row["forwarded"].as_u64().unwrap();
+            }
+            assert_eq!(bytes, expected);
+            assert_eq!(
+                forwarded,
+                if mode == "bridge" {
+                    expected.len() as u64
+                } else {
+                    0
+                }
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_pty_spy_captures_both_inputs_without_forwarding() {
+        use serialport::SerialPort;
+
+        let (mut peer_a, a) = pty(115200);
+        let (mut peer_b, b) = pty(9600);
+        let mut state = State::default();
+        let path = recording_path();
+        let started = state
+            .start(a.clone(), b.clone(), Mode::Spy, Some(path.clone()))
+            .unwrap();
+        let id = started.id.unwrap();
+        let bytes_a = [0, 128, 255, 13];
+        let bytes_b = [255, 0, 10];
+        peer_a.write_all(&bytes_a).unwrap();
+        peer_b.write_all(&bytes_b).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let current = state.status();
+            assert!(current.running);
+            if current.a_to_b.received == bytes_a.len() as u64
+                && current.b_to_a.received == bytes_b.len() as u64
+            {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        for peer in [&mut peer_a, &mut peer_b] {
+            peer.set_timeout(Duration::from_millis(70)).unwrap();
+            assert_eq!(
+                peer.read(&mut [0]).unwrap_err().kind(),
+                io::ErrorKind::TimedOut
+            );
+        }
+        let stopped = state.stop();
+        assert_eq!(stopped.a_to_b.forwarded + stopped.b_to_a.forwarded, 0);
+        check_recording(&path, "spy", &bytes_a, &bytes_b);
+        let batch = state.spy_traffic(&id, 0).unwrap();
+        let captured = |side| {
+            batch
+                .chunks
+                .iter()
+                .filter(|chunk| chunk.side == side)
+                .flat_map(|chunk| chunk.bytes.iter().copied())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(captured("A"), bytes_a);
+        assert_eq!(captured("B"), bytes_b);
+        assert!(batch.chunks.iter().all(|chunk| chunk.received_at_ms > 0));
+        assert!(state.spy_traffic("stale", 0).is_err());
+        state.start(a, b, Mode::Spy, None).unwrap();
+        assert!(state.spy_traffic(&id, 0).is_err());
+    }
+
+    #[test]
+    fn spy_history_is_bounded_and_resumes_after_a_cursor() {
+        let mut history = SpyHistory::default();
+        for _ in 0..SPY_HISTORY_LIMIT + 1 {
+            history.push("B", &[0, 255]);
+        }
+        let all = history.after(0);
+        assert_eq!(all.overwritten, 1);
+        assert_eq!(all.chunks.len(), SPY_HISTORY_LIMIT);
+        assert_eq!(all.chunks[0].sequence, 2);
+        let tail = history.after(SPY_HISTORY_LIMIT as u64);
+        assert_eq!(tail.chunks.len(), 1);
+        assert_eq!(tail.chunks[0].bytes, [0, 255]);
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn native_pty_bridge_round_trip_and_reopening() {
         let (mut peer_a, a) = pty(115200);
         let (mut peer_b, b) = pty(9600);
         let mut state = State::default();
-        let started = state.start(a.clone(), b.clone()).unwrap();
+        let path = recording_path();
+        let started = state
+            .start(a.clone(), b.clone(), Mode::Bridge, Some(path.clone()))
+            .unwrap();
         assert!(started.running);
         assert_eq!(
             (&started.port_a, &started.port_b),
@@ -360,6 +639,7 @@ mod tests {
         assert_eq!(received_a, b_payload);
 
         let stopped = state.stop();
+        check_recording(&path, "bridge", &a_payload, &b_payload);
         assert!(!stopped.running);
         assert_eq!(stopped.id, started.id);
         assert!(stopped.fault.is_none());
@@ -371,7 +651,7 @@ mod tests {
             (stopped.b_to_a.received, stopped.b_to_a.forwarded),
             (1537, 1537)
         );
-        let restarted = state.start(a, b).unwrap();
+        let restarted = state.start(a, b, Mode::Bridge, None).unwrap();
         assert!(restarted.running);
         assert_ne!(restarted.id, stopped.id);
         assert_eq!(restarted.a_to_b.forwarded + restarted.b_to_a.forwarded, 0);
@@ -384,7 +664,9 @@ mod tests {
         let (_peer_a, a) = pty(115200);
         let (peer_b, mut b) = pty(9600);
         let mut state = State::default();
-        state.start(a.clone(), b.clone()).unwrap();
+        state
+            .start(a.clone(), b.clone(), Mode::Bridge, None)
+            .unwrap();
         drop(peer_b);
 
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
@@ -403,7 +685,7 @@ mod tests {
         assert_eq!((fault.side, fault.operation), ("B", "read"));
         assert!(SerialConnection::open(&a).is_ok());
         b.port_name.push_str("/missing");
-        let error = state.start(a.clone(), b).err().unwrap();
+        let error = state.start(a.clone(), b, Mode::Bridge, None).err().unwrap();
         assert!(error.starts_with("B:"), "{error}");
         assert!(SerialConnection::open(&a).is_ok());
     }
@@ -451,9 +733,9 @@ mod tests {
         let (write_a, from_a) = mpsc::channel();
         let (write_b, from_b) = mpsc::channel();
         let (a, start_a) =
-            spawn_direction(Input(read_a), Output(write_b), transfer.clone(), 0).unwrap();
+            spawn_direction(Input(read_a), Some(Output(write_b)), transfer.clone(), 0).unwrap();
         let (b, start_b) =
-            spawn_direction(Input(read_b), Output(write_a), transfer.clone(), 1).unwrap();
+            spawn_direction(Input(read_b), Some(Output(write_a)), transfer.clone(), 1).unwrap();
         session.workers.extend([a, b]);
         transfer.running.store(true, Ordering::Release);
         start_a.send(()).unwrap();
@@ -496,8 +778,13 @@ mod tests {
 
         let transfer = Arc::new(TransferState::default());
         transfer.running.store(true, Ordering::Release);
-        let (worker, start) =
-            spawn_direction(&[0, 128, 255][..], FailingWriter(true), transfer.clone(), 0).unwrap();
+        let (worker, start) = spawn_direction(
+            &[0, 128, 255][..],
+            Some(FailingWriter(true)),
+            transfer.clone(),
+            0,
+        )
+        .unwrap();
         start.send(()).unwrap();
         worker.join().unwrap();
         assert!(!transfer.running.load(Ordering::Acquire));
@@ -513,7 +800,10 @@ mod tests {
         let mut state = State::default();
         let config = SerialConfig::new("bridge-test", 115200);
         assert_eq!(
-            state.start(config.clone(), config).err().as_deref(),
+            state
+                .start(config.clone(), config, Mode::Bridge, None)
+                .err()
+                .as_deref(),
             Some("same_port")
         );
 
@@ -522,7 +812,7 @@ mod tests {
         let (send, receive) = mpsc::channel();
         drop(send);
         let (worker, start) =
-            spawn_direction(Input(receive), io::sink(), transfer.clone(), 1).unwrap();
+            spawn_direction(Input(receive), Some(io::sink()), transfer.clone(), 1).unwrap();
         start.send(()).unwrap();
         worker.join().unwrap();
         assert!(!transfer.running.load(Ordering::Acquire));

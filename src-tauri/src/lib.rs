@@ -261,6 +261,7 @@ pub fn run() {
             serial_bridge::bridge_start,
             serial_bridge::bridge_status,
             serial_bridge::bridge_stop,
+            serial_bridge::spy_traffic,
             // Serial Port Commands
             commands::serial_cmd::list_ports,
             commands::serial_cmd::open_port,

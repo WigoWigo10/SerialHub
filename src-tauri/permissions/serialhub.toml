@@ -19,6 +19,7 @@ commands.allow = [
   "bridge_start",
   "bridge_status",
   "bridge_stop",
+  "spy_traffic",
   "list_ports",
   "open_port",
   "close_port",

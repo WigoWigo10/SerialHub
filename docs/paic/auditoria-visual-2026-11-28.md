@@ -345,3 +345,24 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
 - Chromium (Playwright) com IPC Tauri simulado e dispositivo fictício, sem adaptador Bluetooth real: tema escuro 1366×768 e claro 800×600. Leitura `4F 6C C3 A1` exibida como HEX e como `TXT · Olá`; bytes `41 FF 42` exibidos com aviso de UTF-8 inválido; 240 notificações simuladas mantiveram 100 na tela e contaram 140 retiradas; pausa congelou a lista e contou 80 novos eventos; duas falhas `timeout` seguidas não geraram alerta, a terceira gerou e a conexão foi mantida; perda de conexão gerou alerta fechável e o aviso de valores da conexão anterior; nenhum texto abaixo de 12 px, sem overflow horizontal e sem erros de página.
 
 **Limites.** Sem teste com adaptador e dispositivo BLE reais. A lista de nomes SIG é parcial; UUIDs fora dela continuam exibidos crus. A cópia usa `navigator.clipboard` e não foi verificada no WebView do Tauri.
+
+## Spy / Bridge: retenção, texto dos blocos e motivo de bloqueio
+
+**Problema.** A lista do Spy mantinha 48 blocos e descartava, sem contagem, os excedentes de cada consulta e os mais antigos da tela; só o contador de sobrescritas do backend (histórico de 96 blocos) aparecia. Os blocos eram exibidos apenas em HEX. Ao trocar de modo com a sessão parada, o resultado da última sessão sumia. O botão Iniciar ficava desativado por até seis motivos sem indicar qual. Erros desconhecidos apareciam crus e sem botão de fechar. Os cartões não mostravam a porta real nem a taxa, e a diferença entre recebidos e encaminhados ficava implícita. O baud rate não sugeria valores comuns, o seletor de porta repetia o nome do grupo em rótulo oculto, o modo selecionado só se distinguia pela borda e o título do espaço usava "Spy Bridge".
+
+**Solução.**
+
+- `src/lib/serialTraffic.ts`: `chunkText` decodifica cada bloco isoladamente a partir dos bytes, torna caracteres de controle visíveis (`\r`, `\n`, `\t`, `\0`, `\xNN`) e distingue UTF-8 inválido de caractere partido no fim do bloco, sem unir blocos vizinhos; `startBlocker` retorna o primeiro impedimento para iniciar (estado desconhecido, Monitor Serial conectado, porta ausente ou fora da lista, portas iguais, baud inválido).
+- `SpyTraffic.tsx`: guarda bytes; retenção por `appendRetained` com contador "Retirados do histórico da tela · limite 48" ao lado das sobrescritas do backend; HEX/TXT; tamanho do bloco; nome real da porta; pausar (captura continua e novos blocos são contados), copiar e limpar; lista redimensionável; aviso de que cada linha é um bloco lido, não uma mensagem.
+- `BridgePage.tsx`: resultado da última sessão permanece visível com o rótulo "Última sessão · <modo>"; linha com o motivo de bloqueio ligada ao botão por `aria-describedby`; resumo "A: porta · baud ↔ B: porta · baud" no cabeçalho; cartões "COM → COM" com taxa recebida (B/s, via `byteRates`) e "Recebidos e não encaminhados"; alerta fechável com contexto e detalhe; `datalist` de baud rates comuns; seletor nomeado pelo `legend`; modo selecionado com fundo e peso.
+- Traduções pt/en/es; `ws_spy_title` passa a "Spy / Bridge" e o título do tráfego deixa de citar só HEX.
+- Nenhuma alteração nos comandos `bridge_*`, `spy_traffic` e `list_ports` nem no backend.
+
+**Verificação (2026-12-16).**
+
+- `npm run build`: aprovado.
+- `node --test tests/*.test.mjs`: 209/209 aprovados, incluindo o novo `tests/serial-traffic.test.mjs` (4 testes).
+- `git diff --check`: sem problemas.
+- Chromium (Playwright) com IPC Tauri simulado e portas fictícias `SIM-A`/`SIM-B`, sem abrir porta real: motivo de bloqueio passou por "Porta A: selecione uma porta", "Porta B: selecione uma porta", "Selecione duas portas distintas" e desapareceu com a configuração válida; falha simulada no início mostrou contexto e detalhe e foi fechada; ponte simulada com 2048 B/s e 128 B/s exibiu "2 KB/s", "129 B/s" e 16 bytes não encaminhados; ao trocar para Spy, a sessão anterior ficou marcada como "Última sessão · Ponte Serial"; 150 blocos simulados mantiveram 48 na tela e contaram 102 retirados, além de 12 sobrescritas do backend; TXT mostrou `OK\r\n`, aviso de UTF-8 inválido e aviso de caractere partido; pausa congelou a lista; sem texto abaixo de 12 px, sem overflow em 1366×768 e 800×600, sem erros de página.
+
+**Limites.** Sem teste com portas, pares virtuais ou hardware reais. A taxa usa os totais consultados a cada ~350 ms com janela mínima de ~1 s e não substitui medição no dispositivo. "Recebidos e não encaminhados" inclui bytes em trânsito durante a sessão. A cópia usa `navigator.clipboard` e não foi verificada no WebView do Tauri. Tema claro não foi capturado nesta rodada.

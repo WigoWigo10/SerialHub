@@ -22,6 +22,7 @@ interface SessionState extends MqttRetention {
   clearLatest: () => void;
   addChart: (key: string) => boolean;
   removeChart: (key: string) => void;
+  setChartHidden: (key: string, hidden: boolean) => void;
   subscription: (id: number, topic: string, active: boolean) => void;
 }
 
@@ -57,6 +58,11 @@ export const useMqttSessionStore = create<SessionState>((set, get) => ({
     set({ charts }); return true;
   },
   removeChart: key => set(state => { const charts = new Map(state.charts); charts.delete(key); return { charts }; }),
+  setChartHidden: (key, hidden) => set(state => {
+    const series = state.charts.get(key);
+    if (!series || series.hidden === hidden) return {};
+    return { charts: new Map(state.charts).set(key, { ...series, hidden }) };
+  }),
   subscription: (id, topic, active) => set(state => {
     if (state.snapshot.session_id !== id || state.snapshot.status !== 'connected') return state;
     if (active && (!mqttTopicFits(topic) || (!state.subscriptions.includes(topic) && state.subscriptions.length >= MQTT_LIMITS.subscriptions))) return state;

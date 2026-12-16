@@ -30,7 +30,7 @@ export interface MqttProfile {
 
 interface MqttStoreState {
   profiles: MqttProfile[];
-  addProfile: (profile: Omit<MqttProfile, 'id'>) => void;
+  addProfile: (profile: Omit<MqttProfile, 'id'>) => string;
   removeProfile: (id: string) => void;
   updateProfile: (id: string, updates: Partial<MqttProfile>) => void;
 }
@@ -45,9 +45,11 @@ export const useMqttStore = create<MqttStoreState>()(
   persist(
     (set) => ({
       profiles: [],
-      addProfile: (profile) => set((state) => ({
-        profiles: [...state.profiles, withoutPassword({ ...profile, id: crypto.randomUUID() })]
-      })),
+      addProfile: (profile) => {
+        const id = crypto.randomUUID();
+        set((state) => ({ profiles: [...state.profiles, withoutPassword({ ...profile, id })] }));
+        return id;
+      },
       removeProfile: (id) => set((state) => ({
         profiles: state.profiles.filter((p) => p.id !== id)
       })),

@@ -2,20 +2,25 @@ import { useState, useEffect } from "react";
 import { ChevronRight, ChevronDown, Folder, Copy, Hash, AlignLeft, Braces, LineChart, Binary } from "lucide-react";
 import toast from "react-hot-toast";
 import { TreeNode, treeChildren, treeNodeCopyValue, treeNodeKey } from "../../lib/mqttTree";
+import { parseChartNumber } from "../../lib/mqttRetention";
 import { useLanguage } from "../../hooks/useLanguage";
 
 interface TopicTreeProps {
   tree: TreeNode;
   onToggleChart?: (topic: string) => void;
   recordedTopics?: string[];
+  hiddenCharts?: string[];
+  canAddChart?: boolean;
   viewMode: 'ASCII' | 'HEX';
 }
 
-const TreeNodeItem = ({ node, depth, onToggleChart, recordedTopics = [], viewMode }: { 
-  node: TreeNode; 
-  depth: number; 
+const TreeNodeItem = ({ node, depth, onToggleChart, recordedTopics = [], hiddenCharts = [], canAddChart = true, viewMode }: {
+  node: TreeNode;
+  depth: number;
   onToggleChart?: (t: string) => void;
   recordedTopics?: string[];
+  hiddenCharts?: string[];
+  canAddChart?: boolean;
   viewMode: 'ASCII' | 'HEX';
 }) => {
   const { t } = useLanguage();
@@ -47,16 +52,18 @@ const TreeNodeItem = ({ node, depth, onToggleChart, recordedTopics = [], viewMod
     if (onToggleChart) onToggleChart(node.fullName);
   };
 
-  const isNumber = node.payloadIsUtf8 !== false && node.value && !isNaN(Number(node.value));
-  const showChartIcon = (isNumber || recordedTopics.includes(node.fullName)) && viewMode === 'ASCII';
+  const isNumber = node.payloadIsUtf8 !== false && parseChartNumber(node.value) !== undefined;
   const isActive = recordedTopics.includes(node.fullName);
+  const isHidden = hiddenCharts.includes(node.fullName);
+  const showChartIcon = ((isNumber && canAddChart) || isActive) && viewMode === 'ASCII';
+  const chartLabel = t(isActive ? (isHidden ? 'mqtt_chart_show' : 'mqtt_chart_hide') : 'mqtt_tt_show_chart');
 
   let displayValue = node.value;
   let valueColorClass = "text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800";
 
   if (viewMode === 'HEX') {
     displayValue = treeNodeCopyValue(node, viewMode);
-    valueColorClass = "text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-900/20 font-mono tracking-widest text-[10px]";
+    valueColorClass = "text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-900/20 font-mono tracking-widest text-xs";
   } else {
     if (node.isJson) {
       valueColorClass = "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 italic";
@@ -96,12 +103,6 @@ const TreeNodeItem = ({ node, depth, onToggleChart, recordedTopics = [], viewMod
 
         {displayValue !== undefined && (
           <div className="ml-auto flex items-center gap-2 min-w-0 pl-4 justify-end flex-1">
-            {!node.isJson && node.timestamp && (
-              <span className="text-[10px] text-slate-400 font-normal opacity-70 shrink-0">
-                {node.timestamp.split(' ')[0]} 
-              </span>
-            )}
-            
             <span 
                 className={`truncate max-w-[150px] md:max-w-[400px] lg:max-w-[800px] px-1.5 py-0.5 rounded ${valueColorClass}`} 
                 title={viewMode === 'HEX' ? t('mqtt_tt_hex_val') : (node.originalValue || node.value)}
@@ -110,14 +111,21 @@ const TreeNodeItem = ({ node, depth, onToggleChart, recordedTopics = [], viewMod
               {node.jsonTruncated && viewMode === 'ASCII' && <span title={t('mqtt_json_limited')}> …</span>}
             </span>
 
-            <div className="flex gap-1 shrink-0">
+            <span className="w-16 shrink-0 text-right text-xs font-normal tabular-nums text-slate-400">
+              {!node.isVirtual && node.timestamp ? node.timestamp.split(' ')[0] : ""}
+            </span>
+
+            <div className="flex w-12 shrink-0 justify-end gap-1">
                 {showChartIcon && (
-                <button 
+                <button
+                    type="button"
                     onClick={handleChart}
-                    className={`p-1 transition-opacity ${isActive ? "text-emerald-600 opacity-100 hover:text-red-500" : "text-slate-400 hover:text-emerald-500 opacity-0 group-hover:opacity-100"}`}
-                    title={isActive ? t('mqtt_tt_hide_chart') : t('mqtt_tt_show_chart')}
+                    aria-label={`${chartLabel}: ${node.fullName}`}
+                    aria-pressed={isActive && !isHidden}
+                    className={`p-1 transition-opacity ${isActive && !isHidden ? "text-emerald-600 opacity-100 hover:text-slate-500" : isActive ? "text-amber-500 opacity-100 hover:text-emerald-500" : "text-slate-400 hover:text-emerald-500 opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
+                    title={chartLabel}
                 >
-                    <LineChart size={14} strokeWidth={isActive ? 2.5 : 2} />
+                    <LineChart size={14} strokeWidth={isActive && !isHidden ? 2.5 : 2} />
                 </button>
                 )}
 
@@ -136,8 +144,10 @@ const TreeNodeItem = ({ node, depth, onToggleChart, recordedTopics = [], viewMod
               key={treeNodeKey(child)}
               node={child} 
               depth={depth + 1} 
-              onToggleChart={onToggleChart} 
-              recordedTopics={recordedTopics} 
+              onToggleChart={onToggleChart}
+              recordedTopics={recordedTopics}
+              hiddenCharts={hiddenCharts}
+              canAddChart={canAddChart}
               viewMode={viewMode}
             />
           ))}
@@ -147,7 +157,7 @@ const TreeNodeItem = ({ node, depth, onToggleChart, recordedTopics = [], viewMod
   );
 };
 
-export function TopicTree({ tree, onToggleChart, recordedTopics = [], viewMode }: TopicTreeProps) {
+export function TopicTree({ tree, onToggleChart, recordedTopics = [], hiddenCharts = [], canAddChart = true, viewMode }: TopicTreeProps) {
   const children = treeChildren(tree, viewMode);
   const hasData = children.length > 0;
   
@@ -165,7 +175,7 @@ export function TopicTree({ tree, onToggleChart, recordedTopics = [], viewMode }
   }
 
   return (
-    <div className="h-full overflow-y-auto pr-1 pb-10 group">
+    <div className="h-full overflow-y-auto pr-1 pb-10">
       {children
         .sort((a, b) => a.name.localeCompare(b.name)) 
         .map((child) => (
@@ -173,8 +183,10 @@ export function TopicTree({ tree, onToggleChart, recordedTopics = [], viewMode }
             key={treeNodeKey(child)}
             node={child} 
             depth={0} 
-            onToggleChart={onToggleChart} 
+            onToggleChart={onToggleChart}
             recordedTopics={recordedTopics}
+            hiddenCharts={hiddenCharts}
+            canAddChart={canAddChart}
             viewMode={viewMode}
           />
       ))}

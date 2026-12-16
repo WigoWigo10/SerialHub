@@ -24,14 +24,14 @@ for (const name of ['mqttLimits', 'mqttTree', 'mqttRetention', 'mqttMonitor']) {
 const { decodeMqttPayload, toMqttHex, isMqttPayloadBytes } = await import(pathToFileURL(join(directory, 'mqttPayload.mjs')).href);
 const { useMqttSessionStore: store } = await import(pathToFileURL(join(directory, 'store.mjs')).href);
 const treeModule = await import(pathToFileURL(join(directory, 'mqttTree.mjs')).href);
-const { emptyMqttRetention, chartValue } = await import(pathToFileURL(join(directory, 'mqttRetention.mjs')).href);
+const { emptyMqttRetention, chartValue, parseChartNumber } = await import(pathToFileURL(join(directory, 'mqttRetention.mjs')).href);
 const source = await readFile(new URL('../src/components/mqtt/TopicTree.tsx', import.meta.url), 'utf8');
 const toasts = [];
 const toast = { success: (...args) => toasts.push(['success', ...args]), error: (...args) => toasts.push(['error', ...args]) };
 const icons = Object.fromEntries(['ChevronRight', 'ChevronDown', 'Folder', 'Copy', 'Hash', 'AlignLeft', 'Braces', 'LineChart', 'Binary']
   .map(name => [name, () => React.createElement('i', { 'data-icon': name })]));
 const context = vm.createContext({ React, ...icons, useState: React.useState, useMemo: React.useMemo, useEffect: React.useEffect,
-  useLanguage: () => ({ t: key => key }), ...treeModule, decodeMqttPayload, toMqttHex, toast, navigator: { clipboard: {} } });
+  useLanguage: () => ({ t: key => key }), ...treeModule, parseChartNumber, decodeMqttPayload, toMqttHex, toast, navigator: { clipboard: {} } });
 vm.runInContext(compile(source.replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '')), context);
 const { buildTree, treeChildren, treeNodeCopyValue } = treeModule;
 const TopicTree = vm.runInContext('TopicTree', context);

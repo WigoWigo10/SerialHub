@@ -193,7 +193,8 @@ test('root owns MQTT listeners; cancel and all operations carry backend session 
   assert.ok(!page.includes('mqtt-status') && !page.includes('mqtt-error'));
   assert.ok(page.includes('await mqttCommands.cancel()'));
   assert.ok(!page.includes('safetyTimeoutRef') && !page.includes('setIsConnected'));
-  assert.equal((page.match(/expectedSessionId: id/g) || []).length, 3);
+  // subscribe, unsubscribe, publish and the profile topic restore.
+  assert.equal((page.match(/expectedSessionId: id/g) || []).length, 4);
   assert.ok(commands.includes("invoke<MqttSnapshot>('cancel_mqtt', { expectedSessionId: id })"));
   assert.ok(!((await readFile(new URL('../src/stores/mqttSessionStore.ts', import.meta.url), 'utf8')).includes('persist(')));
 });

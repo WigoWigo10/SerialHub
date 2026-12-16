@@ -18,7 +18,7 @@ await writeFile(join(directory, 'store.mjs'), ts.transpileModule(await readFile(
 }).outputText.replace(/(?:\.\.\/lib\/|\.\/)(mqttPayload|mqttLimits|mqttTree|mqttRetention|mqttMonitor)(['"])/g, './$1.mjs$2'));
 const load = name => import(pathToFileURL(join(directory, `${name}.mjs`)).href);
 const { MQTT_LIMITS: limits, mqttTopicFits } = await load('mqttLimits');
-const { emptyMqttRetention, retainMqttMessage, addMqttChart } = await load('mqttRetention');
+const { emptyMqttRetention, retainMqttMessage, addMqttChart, parseChartNumber } = await load('mqttRetention');
 const { treeNodeCopyValue, treeChildren, removeTopicTree } = await load('mqttTree');
 const { useMqttSessionStore: store } = await load('store');
 const bytes = text => [...new TextEncoder().encode(text)];
@@ -244,7 +244,8 @@ test('disconnect freezes inspection state; a new attempt clears it and rejects a
   assert.equal(store.getState().messages.length, 0);
   assert.equal(store.getState().latest.size, 0);
   assert.equal(store.getState().charts.size, 0);
-  assert.deepEqual(store.getState().discards, { history: 0, topics: 0, payloads: 0, topicShape: 0 });
+  // `charts` extends the discard contract: series released by retention are counted, not silent.
+  assert.deepEqual(store.getState().discards, { history: 0, topics: 0, payloads: 0, topicShape: 0, charts: 0 });
   store.getState().applySnapshot({ revision: 4, session_id: 2, status: 'connected', error: null });
   const before = store.getState();
   send(999, 'old', [], 1);
@@ -274,4 +275,58 @@ test('page consumes retained tree and global series, never replays historical me
   assert.ok(!page.includes('processedMessages') && !page.includes('setChartHistory') && !page.includes('messages.slice('));
   assert.ok(!tree.includes('buildTree') && !tree.includes('messages'));
   assert.ok(page.includes('mqtt_discards_help') && page.includes('.clearMessages()') && page.includes('.clearLatest()'));
+});
+
+test('chart parsing is strict decimal: hex, units and trailing text are not plotted', () => {
+  for (const [input, expected] of [['21', 21], [' -3.5 ', -3.5], ['1e3', 1000], ['.5', 0.5], ['7.', 7], [42, 42]]) {
+    assert.equal(parseChartNumber(input), expected, String(input));
+  }
+  for (const input of ['0x10', '12abc', '23.5°C', '', ' ', 'Infinity', 'NaN', '1,5', '--1', Infinity, NaN, true, null, {}]) {
+    assert.equal(parseChartNumber(input), undefined, String(input));
+  }
+  reset(); send(1, 'hex', bytes('0x10'));
+  assert.equal(store.getState().addChart('hex'), false);
+});
+
+test('topic chart counts non-numeric publications as skipped and keeps its samples and label', () => {
+  reset(); send(1, 'temp', bytes('21.00'));
+  assert.equal(store.getState().addChart('temp'), true);
+  send(2, 'temp', bytes('n/d')); send(3, 'temp', bytes('23.5°C')); send(4, 'temp', bytes('22'));
+  const series = store.getState().charts.get('temp');
+  assert.equal(series.skipped, 2);
+  assert.deepEqual(series.samples.map(sample => sample.value), [21, 22]);
+  assert.equal(series.samples[0].label, '21.00');
+  assert.equal(store.getState().discards.charts, 0);
+});
+
+test('hidden charts keep collecting and colors are stable slots reused after removal', () => {
+  reset(); send(1, 'a', bytes('1')); send(2, 'b', bytes('2')); send(3, 'c', bytes('3'));
+  for (const key of ['a', 'b', 'c']) assert.equal(store.getState().addChart(key), true);
+  assert.deepEqual(['a', 'b', 'c'].map(key => store.getState().charts.get(key).colorIndex), [0, 1, 2]);
+  store.getState().setChartHidden('b', true);
+  send(4, 'b', bytes('5'));
+  const hidden = store.getState().charts.get('b');
+  assert.equal(hidden.hidden, true);
+  assert.deepEqual(hidden.samples.map(sample => sample.value), [2, 5]);
+  store.getState().setChartHidden('b', false);
+  assert.equal(store.getState().charts.get('b').hidden, false);
+  store.getState().removeChart('a');
+  send(5, 'd', bytes('9'));
+  assert.equal(store.getState().addChart('d'), true);
+  assert.equal(store.getState().charts.get('d').colorIndex, 0);
+  assert.equal(store.getState().charts.get('c').colorIndex, 2);
+});
+
+test('every chart released by retention is counted in discards.charts', () => {
+  reset(); send(1, 'data', bytes('{"rssi":-60,"t":1}'));
+  assert.equal(store.getState().addChart('data.rssi'), true);
+  assert.equal(store.getState().addChart('data.t'), true);
+  send(2, 'data', bytes('{"rssi":"n/d"}'));
+  assert.equal(store.getState().charts.size, 0);
+  assert.equal(store.getState().discards.charts, 2);
+  let state = retainMqttMessage(emptyMqttRetention(), event(1, 'old', bytes('1')), 1);
+  state = { ...state, charts: addMqttChart(state, 'old') };
+  for (let i = 0; i < limits.latestTopics; i++) state = retainMqttMessage(state, event(i + 2, `n${i}`, bytes('1')), i + 2);
+  assert.equal(state.charts.has('old'), false);
+  assert.equal(state.discards.charts, 1);
 });

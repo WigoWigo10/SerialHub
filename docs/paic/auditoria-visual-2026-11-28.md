@@ -166,3 +166,118 @@ No Chromium no Windows, com IPC simulado, acionei Limpar Terminal com uma linha 
 O README e a seção Sobre descrevem monitoramento Serial e MQTT, gravação de sessões, análise ao vivo e telemetria. As telas de Bluetooth LE e Spy/Bridge indicam planejamento para a v1.4 ou posterior, sem data definida. O rodapé usa a versão fornecida pelo Tauri e compartilha com Configurações a mesma versão da configuração de build.
 
 No Windows, `npm run tauri build -- --bundles nsis --ci -- --locked` gerou `SerialHub_1.3.0_x64-setup.exe`. A janela WebView2 de release exibiu a versão no rodapé e em Configurações, a descrição de Sobre e o planejamento nos três idiomas. Os 178 testes Node e as verificações de animações, seleção e limpeza no Chromium passaram. O instalador foi gerado sem instalação, e a validação desta versão no Linux ficou pendente.
+
+### Coluna adaptável e diálogos acessíveis no MQTT
+
+Com a largura mínima da janela (800 px), a coluna fixa de 320 px deixava cerca de 400 px para o explorador de tópicos. Os diálogos de TLS, LWT e Salvar perfil não eram identificados como diálogos, não fechavam com Esc e permitiam que o Tab saísse do painel. A opção Retain do LWT era um `div` clicável, sem acesso pelo teclado.
+
+A coluna de assinaturas e publicação passou a medir 288 px a partir de 1024 px e 320 px a partir de 1280 px. Abaixo de 1024 px, os dois painéis ficam lado a lado acima do explorador, que ocupa toda a largura com altura mínima de 28rem, e a página ganha rolagem vertical. O componente `ModalDialog` aplica `role="dialog"`, `aria-modal` e título associado, fecha com Esc ou clique fora, mantém o Tab no painel e devolve o foco a quem abriu o diálogo. Quando a origem sai da tela, como no item do menu de perfis, o foco vai para o botão Perfil. O overlay é `fixed`, para continuar visível com a página rolada. Os campos do LWT têm rótulos associados, e Retain virou checkbox acessível.
+
+No Chromium no Windows, via Playwright, com a build de produção servida por `vite preview` e IPC simulado, medi 712 px de largura para o explorador em 800×600, 816 px em 1200×800 e 1024 px em 1440×800, sem rolagem horizontal. Nos três diálogos conferi foco inicial, 15 Tab e 15 Shift+Tab sem sair do painel, Esc, retorno do foco e Retain pela barra de espaço. Esc no LWT descartou o tópico digitado, e o diálogo aberto com a página rolada ficou visível. O primeiro teste revelou o overlay `absolute` deslocado na página rolada e a perda de foco ao fechar Salvar perfil, ambos corrigidos antes da medição final. Os erros de console vieram do IPC simulado, que devolve snapshots vazios. `npm run build` e os 181 testes Node passaram. Não houve teste automatizado do componente, pois o projeto não tem DOM simulado. O tema claro, a WebView2 nativa, leitores de tela e o Linux ficaram fora desta verificação.
+
+### Fluxos dos perfis MQTT
+
+A revisão encontrou estes problemas:
+- Digitar a senha desativava o perfil carregado.
+- Excluir o perfil ativo mantinha a barra "Perfil ativo".
+- Nomes repetidos eram aceitos, e o perfil ativo era identificado pelo nome.
+- Não havia como atualizar um perfil.
+- A lista não funcionava pelo teclado.
+- A exclusão era imediata, sem confirmação.
+- `savedTopics` era gravado, mas nunca lido.
+- Logs `[SEC-DEBUG]` escreviam no console os caminhos de certificados.
+
+O perfil ativo passou a ser identificado pelo id, e `addProfile` devolve o id criado. Editar a configuração marca o perfil como alterado, sem desativá-lo. A senha não conta como alteração, pois não é persistida. Com perfil ativo, o diálogo de salvar oferece "Atualizar perfil" e "Salvar como novo". Nomes repetidos são recusados, sem diferenciar maiúsculas nem espaços extras.
+
+Sair do perfil, ou excluir o perfil ativo, limpa o perfil, a marca de alteração, o perfil em revisão de transporte e os tópicos pendentes. A lista usa botões, tem mensagem para lista vazia e fecha com Esc devolvendo o foco ao botão Perfil. A lixeira tem nome acessível, aparece com foco e pede um segundo acionamento, cancelado quando o foco sai.
+
+Ao carregar um perfil, os tópicos salvos válidos ficam pendentes, sem repetição e dentro dos limites de tópico e de assinaturas. Eles são assinados uma vez por sessão, quando a sessão está conectada e o monitor está ativo. Cada assinatura carrega a identidade da sessão, e o resultado é informado em avisos separados de sucesso e falha. Ao salvar conectado, o perfil grava as assinaturas ativas. Desconectado, preserva os tópicos pendentes. As regras ficaram em `src/lib/mqttProfiles.ts`, com testes em `tests/mqtt-profiles.test.mjs`. Em `tests/mqtt-session.test.mjs`, a contagem estática de operações com `expectedSessionId` passou de 3 para 4, por causa da restauração.
+
+No Chromium no Windows, via Playwright, a build de produção rodou com IPC simulado com estado (sessões, eventos `mqtt-state` e falha forçada em um tópico) e credenciais fictícias. Conferi:
+- carregamento pelo teclado;
+- perfil mantido após digitar a senha;
+- assinatura de `lab/#` e aviso da falha de `falha/x`, com repetidos e valores inválidos descartados;
+- nenhuma repetição na mesma sessão e nova restauração após reconectar;
+- marca de alteração, atualização, recusa de nome repetido, "Salvar como novo" e ausência de senha no armazenamento;
+- Esc no menu, exclusão com confirmação e desistência;
+- remoção da barra ao excluir o perfil ativo, saída do perfil sem restauração e mensagem de lista vazia.
+
+`npm run build` e os 188 testes Node passaram. Este teste não cobriu broker real, WebView2 nativa, Linux ou leitor de tela.
+
+### Reorganização da tela MQTT
+
+Os tooltips do seletor TXT/HEX usavam termos técnicos e o caractere "�". O seletor tinha texto de 10 px, e a opção inativa parecia desabilitada. A revisão da tela encontrou outros problemas:
+- Enviar não indicava visualmente quando estava desabilitado.
+- Retain da publicação não funcionava pelo teclado.
+- A coluna de horário da árvore mudava de posição.
+- O cartão REC MQTT ocupava uma faixa inteira.
+- As estatísticas exibiam bytes crus em duas faixas.
+- O formulário de conexão permanecia completo durante a conexão.
+- Rótulos misturavam inglês e português.
+
+O seletor agora é um grupo nomeado, com texto de 12 px, maior contraste e tooltips que explicam cada modo sem jargão. REC MQTT foi para o cabeçalho do Explorador em versão compacta (`BenchCaptureControls compact`), que mostra caminhos e resumos apenas no title. O Painel continua com a versão completa.
+
+A sincronização e a retenção ocupam uma linha, com tamanhos formatados por `formatBytes` (base 1024). Os descartes de retenção e da fila aparecem somados e destacados acima de zero, e os detalhes ficam em um painel expansível.
+
+Conectado, o formulário dá lugar a uma linha com broker, transporte (âmbar sem TLS), client ID, usuário, TLS/mTLS, LWT e Desconectar. Os botões TLS e LWT têm rótulo. Assinar tem rótulo, funciona com Enter, exige tópico e limpa o campo após o sucesso. Os chips usam botões com nomes acessíveis, e os tópicos pendentes do perfil aparecem enquanto não há conexão.
+
+A publicação tem QoS 0, 1 e 2, Retain como checkbox acessível e Enviar com estado desabilitado. A árvore usa colunas fixas para horário e ações. O horário aparece nas mensagens reais e não nos campos derivados de JSON. Antes, passar o mouse em qualquer ponto da árvore mostrava as ações de todas as linhas; agora só a linha sob o cursor. Os rótulos Usuário, Senha, Explorador e Reter foram traduzidos em pt, en e es.
+
+No Chromium no Windows, via Playwright, com a build de produção e IPC simulado com estado, conferi:
+- Enviar desabilitado e com cursor de bloqueio antes da conexão;
+- rótulos traduzidos e botões TLS e LWT;
+- linha de conexão com 58 px;
+- assinatura por Enter, com campo limpo e botão bloqueado sem tópico;
+- cancelamento pelo chip;
+- Retain pela barra de espaço e publicação com `qos: 1` e `retain: true`;
+- horários alinhados na mesma coluna em TXT e HEX;
+- seletor com 24 px e texto de 12 px;
+- tooltip HEX em duas linhas curtas e painel de detalhes;
+- tema claro em 1366×768 e 800×600, sem rolagem horizontal;
+- ações visíveis apenas na linha sob o cursor.
+
+`npm run build` e os 190 testes Node passaram, incluindo `tests/formatters.test.mjs`. Este teste não cobriu broker real, WebView2 nativa, Linux, leitor de tela ou captura real em disco.
+
+## Gráficos MQTT: dados, fluxos e disposição
+
+Na revisão no navegador apareceram estes problemas:
+- A árvore oferecia gráfico para `0x10`, que era plotado como 0 por causa de `parseFloat`. Valores como `12abc` e `23.5°C` também eram aceitos.
+- "Ocultar" e "Parar" apagavam a série do mesmo jeito.
+- Um gráfico de tópico ignorava valores não numéricos sem avisar. Um gráfico de campo JSON era apagado sem aviso, e o mesmo ocorria quando o tópico saía da retenção.
+- O ícone de gráfico continuava disponível com o limite de 3 já atingido.
+- Os gráficos ocupavam 160 px cada e reduziam o Explorador à metade.
+- O eixo Y tinha 30 px e cortava valores como 101850. O eixo X repetia horários.
+- As cores mudavam conforme a posição. O tooltip e a grade eram sempre escuros.
+- Os títulos dos botões estavam fixos em português.
+
+O que mudou:
+- **Dados** (`src/lib/mqttRetention.ts`): `parseChartNumber` só aceita números decimais, inclusive com expoente. Rejeita hex, unidades, texto residual, `Infinity` e vazio. A árvore e o gráfico usam a mesma regra. Cada ponto guarda o texto original (`label`, até 24 caracteres), então `21.00` aparece como `21.00`.
+- **Contrato de séries**: `MqttChartSeries` ganhou `skipped`, `hidden` e `colorIndex`. `colorIndex` é o menor índice livre e fica estável enquanto a série existir.
+- **Descartes**: `MqttDiscards` ganhou `charts`, que conta cada série liberada pela retenção. Isso ocorre quando o tópico é removido, quando o campo some ou quando o campo deixa de ser numérico. A regra de liberação não mudou, mas a liberação agora é contabilizada, aparece em Descartes e nos detalhes e gera aviso na tela. Um gráfico de tópico mantém as amostras e conta as publicações ignoradas, mostradas no indicador "ignorados".
+- **Fluxo**: Ocultar (`setChartHidden`) mantém a coleta. O gráfico oculto vira um chip com Mostrar e Parar. "Parar e apagar" remove a série. O ícone da árvore alterna entre mostrar e ocultar e só oferece "Iniciar" enquanto houver vaga.
+- **Disposição**: o Explorador continua `flex-1`. A seção "Gráficos n/3" tem chips, Recolher/Expandir e uma grade `auto-fit` com cartões de 176 px. Em 1366×768 os três gráficos ficam lado a lado sem rolagem. Em 800×600 a página rola na vertical.
+- **Componente** (`MqttChart.tsx`, `mqttChartFormat.ts`):
+  - eixo Y com 56 px e notação compacta (101,9 mil);
+  - eixo X com segundos inteiros distintos;
+  - texto de 11 px;
+  - linha sem pontos, apenas um ponto no último valor;
+  - tooltip e grade conforme o tema;
+  - botões com `type`, `aria-label` e textos traduzidos em pt, en e es.
+
+Verificação:
+- `npm run build` passou.
+- `node --test tests/*.test.mjs` teve 197 testes aprovados e nenhuma falha. O total inclui os novos testes de parsing estrito, `skipped`, ocultação com coleta, reuso de cores e contagem de séries liberadas em `tests/mqtt-retention.test.mjs`, além de `tests/mqtt-charts.test.mjs`.
+- `git diff --check` passou.
+- Dois ajustes de teste foram necessários:
+  - `discards` passou a incluir `charts: 0`, uma extensão documentada do contrato;
+  - `parseChartNumber` foi injetado no contexto VM do teste de `TopicTree`.
+- No Chromium no Windows, via Playwright, com a build de produção e IPC simulado, nos temas escuro e claro:
+  - `lab/hex=0x10` e `lab/unidade=23.5°C` não oferecem gráfico;
+  - o contador fica em 3/3 e o 4º ícone some, voltando quando um gráfico é parado;
+  - ao receber `n/d`, o gráfico de `lab/temp` mostra "1 ignorados" e mantém as amostras;
+  - um gráfico oculto continua coletando e volta mostrando o valor 30, recebido enquanto estava oculto;
+  - `rssi` não numérico encerra a série com aviso;
+  - não houve rolagem horizontal em 800×600;
+  - não houve erros de página.
+
+Limites: a verificação não cobriu broker real, WebView2 nativa, leitor de tela nem Linux. Em 800×600 os gráficos ficam abaixo da dobra e exigem rolagem.

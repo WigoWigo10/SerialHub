@@ -183,7 +183,7 @@ export const translations = {
     activity_monitor: 'Monitor Serial',
     activity_bluetooth: 'Bluetooth LE',
     activity_spy: 'Spy / Bridge',
-    activity_dashboard: 'Dashboard',
+    activity_dashboard: 'Painel',
     activity_settings: 'Configurações',
 
     // --- STATUS BAR ---
@@ -195,7 +195,7 @@ export const translations = {
     // --- WORKSPACES & LOCK SCREENS ---
     ws_bluetooth_title: 'Workspace Bluetooth',
     ws_spy_title: 'Spy Bridge',
-    ws_dashboard_title: 'Dashboard',
+    ws_dashboard_title: 'Painel',
     
     // Textos específicos das Sidebars Bloqueadas
     ble_manager: 'Gerenciador de Conexões BLE.',
@@ -329,12 +329,12 @@ export const translations = {
     dash_connect_hint: 'Conecte-se a uma porta para ver a telemetria.',
 
     // --- DASHBOARD HARDWARE ---
-    dash_cpu_info: 'Central Processing Unit',
+    dash_cpu_info: 'Processador (CPU)',
     dash_hardware_specs: 'Especificações de Hardware',
-    dash_cores_phys: 'Cores Físicos',
-    dash_threads: 'Threads (Lógicos)',
-    dash_realtime_load: 'Carga em Tempo Real',
-    dash_graphics_ai: 'Graphics & AI',
+    dash_cores_phys: 'Núcleos físicos',
+    dash_threads: 'Threads (lógicos)',
+    dash_realtime_load: 'Carga em tempo real',
+    dash_graphics_ai: 'Gráficos e IA',
     dash_gpu: 'GPU (Gráficos)',
     dash_gpu_integrated: 'GPU integrada',
     dash_refresh_rate: 'Atualização visual',
@@ -350,10 +350,10 @@ export const translations = {
     dash_ram_title: 'Memória RAM',
     dash_ram_used: 'Usado',
     dash_ram_total: 'Total',
-    dash_ram_in_use: 'Em Uso',
+    dash_ram_in_use: 'Em uso',
     
     // --- DASHBOARD POWER & NET ---
-    dash_power_title: 'Energia & Conectividade',
+    dash_power_title: 'Energia e conectividade',
     dash_battery: 'Bateria',
     dash_ac_power: 'Tomada (CA)',
     dash_power: 'Alimentação',
@@ -374,7 +374,7 @@ export const translations = {
     dash_host_network_traffic: 'Tráfego de rede do computador',
     dash_bluetooth: 'Bluetooth',
     dash_detected: 'Detectado',
-    dash_not_detected: 'Não Detectado',
+    dash_not_detected: 'Não detectado',
 
     // --- DASHBOARD SERIAL ---
     dash_serial_telemetry: 'Telemetria da Porta Serial',
@@ -382,7 +382,10 @@ export const translations = {
     dash_session_duration: 'Duração da Sessão',
     dash_tx_data: 'Dados Enviados (TX)',
     dash_rx_data: 'Dados Recebidos (RX)',
-    dash_subtitle: 'Telemetria avançada de sistema e conexão.',
+    dash_subtitle: 'Sessão Serial, capturas de bancada e recursos do computador.',
+    dash_waiting_stats: 'Aguardando a primeira leitura do sistema…',
+    dash_tx_rate: 'Taxa de envio',
+    dash_rx_rate: 'Taxa de recepção',
 
 // --- MQTT PAGE ---
     mqtt_profile: 'Perfil',
@@ -886,7 +889,7 @@ mqtt_view_format: "Formato do conteúdo",
     dash_connect_hint: 'Connect to a port to view telemetry.',
 
     // --- DASHBOARD HARDWARE ---
-    dash_cpu_info: 'Central Processing Unit',
+    dash_cpu_info: 'Processor (CPU)',
     dash_hardware_specs: 'Hardware Specifications',
     dash_cores_phys: 'Physical Cores',
     dash_threads: 'Threads (Logical)',
@@ -939,7 +942,10 @@ mqtt_view_format: "Formato do conteúdo",
     dash_session_duration: 'Session Duration',
     dash_tx_data: 'Sent Data (TX)',
     dash_rx_data: 'Received Data (RX)',
-    dash_subtitle: 'Advanced system and connection telemetry.',
+    dash_subtitle: 'Serial session, bench captures and host resources.',
+    dash_waiting_stats: 'Waiting for the first system reading…',
+    dash_tx_rate: 'Send rate',
+    dash_rx_rate: 'Receive rate',
 
     // --- MQTT PAGE ---
     mqtt_profile: 'Profile',
@@ -1483,7 +1489,10 @@ mqtt_view_format: "Payload format",
     dash_session_duration: 'Duración de la Sesión',
     dash_tx_data: 'Datos Enviados (TX)',
     dash_rx_data: 'Datos Recibidos (RX)',
-    dash_subtitle: 'Telemetría avanzada de sistema y conexión.',
+    dash_subtitle: 'Sesión Serial, capturas de banco y recursos del equipo.',
+    dash_waiting_stats: 'Esperando la primera lectura del sistema…',
+    dash_tx_rate: 'Tasa de envío',
+    dash_rx_rate: 'Tasa de recepción',
 
     // --- MQTT PAGE ---
     mqtt_profile: 'Perfil',

@@ -281,3 +281,48 @@ Verificação:
   - não houve erros de página.
 
 Limites: a verificação não cobriu broker real, WebView2 nativa, leitor de tela nem Linux. Em 800×600 os gráficos ficam abaixo da dobra e exigem rolagem.
+
+## Painel: disposição, estado inicial e taxa Serial
+
+Revisão no Chromium com estatísticas simuladas, que mostrou estes problemas:
+- O conteúdo tinha 1336 px de altura para uma área visível de 744 px. A telemetria Serial ficava no fim da página, cerca de 600 px abaixo da área visível.
+- Antes da primeira leitura de `system-stats`, a tela mostrava zeros inventados: 0 MHz, 0 núcleos, 0.0% e 0.0 GB.
+- O gráfico de CPU começava com 120 zeros fictícios.
+- Havia textos em inglês ou fixos em pt-BR: "Dashboard", "Central Processing Unit", "Graphics & AI", "Carregando...", "Buscando..." e "Online".
+- Alguns rótulos tinham 10 px.
+- Os bytes eram formatados por três funções diferentes.
+- O cartão de RAM usava o ícone de energia.
+- A frequência ficava verde acima de 3000 MHz, um limite arbitrário.
+- A carga da CPU não tinha papel acessível.
+
+Mudanças:
+- **Disposição:**
+  - cabeçalho compacto;
+  - telemetria Serial logo abaixo dele, seguida das capturas de bancada;
+  - hardware depois, em seções com `h2` e `aria-labelledby`.
+- **Estado inicial:** sem leitura, `stats` fica `null`. A tela mostra "—" e o aviso "Aguardando a primeira leitura do sistema…". O gráfico de CPU usa apenas amostras reais, ancoradas à direita.
+- **Textos:**
+  - títulos traduzidos em pt, en e es;
+  - em pt, a navegação e o título dizem "Painel";
+  - rótulos com no mínimo 12 px;
+  - estado desconectado legível, com uma dica de ação.
+- **Coerência:**
+  - `formatBytes` de `src/lib/formatters.ts` em todos os tamanhos e taxas;
+  - ícone `MemoryStick` na RAM;
+  - frequência sem destaque arbitrário;
+  - carga da CPU e uso de RAM com `role="meter"`.
+- **Taxa por segundo:** `src/lib/dashboardTelemetry.ts` calcula TX/RX em B/s a partir dos contadores acumulados do `settingsStore`, lidos a cada 1 s. Quando os contadores zeram numa nova sessão, a taxa vira "—" em vez de ficar negativa. O cálculo acontece só no frontend, sem mudança no backend nem no IPC.
+
+Verificação:
+- `npm run build` passou.
+- `node --test tests/*.test.mjs` passou com 200 testes e nenhuma falha. O total inclui o novo `tests/dashboard-telemetry.test.mjs`.
+- `git diff --check` passou.
+- Chromium no Windows, via Playwright, com a build de produção, IPC simulado e a porta fictícia `SIM-PORT`. Nenhuma porta real foi aberta. Testei os temas escuro e claro, em 1366×768 e 800×600, e confirmei:
+  - placeholders antes da primeira leitura, sem gráfico inventado;
+  - medidor de CPU com nome e valor acessíveis;
+  - nenhum texto abaixo de 12 px;
+  - com 2048 B/s de RX e 128 B/s de TX simulados, o Painel mostrou "2 KB/s" e "127–128 B/s";
+  - telemetria Serial terminando em 200 px mesmo em 800×600;
+  - nenhuma rolagem horizontal e nenhum erro de página.
+
+Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor de tela nem Linux. Os contadores de TX/RX dependem dos eventos `serial-data` e `serial-tx` já existentes.

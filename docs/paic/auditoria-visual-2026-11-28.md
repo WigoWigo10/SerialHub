@@ -385,3 +385,24 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
 - Chromium (Playwright) com IPC Tauri simulado, 800×600, movimento reduzido: estado v0 `{theme: 'light', viewMode: 'HEX', ...}` migrado para v1 com `themePreference: 'light'` e campos preservados; seleção "Sistema" aplicou escuro e mudou para claro ao alternar `prefers-color-scheme`; restaurar padrões voltou ASCII/eco desligado/Automático mantendo tema e idioma; falha simulada do `openUrl` mostrou o endereço; 7 imagens carregadas do pacote local; sem texto abaixo de 12 px, sem overflow e sem erros de página. As únicas requisições externas observadas eram scripts injetados pelo antivírus local no navegador de teste, não pelo app.
 
 **Limites.** Tema do sistema não verificado no WebView2 do Tauri nem com a troca real de tema do Windows. Abertura do repositório pelo `plugin-opener` não verificada no app empacotado.
+
+## Painel: cartão de energia (PowerCard)
+
+**Problema.** Antes da primeira leitura do sistema o cartão mostrava "Alimentação · Indisponível", sem distinguir espera de ausência de dado. Com bateria presente e fonte/carga desconhecidas, o estado também virava "Indisponível" ao lado da porcentagem. Bateria baixa era indicada só pela cor da barra, com ícone sempre verde. A barra não tinha `aria-valuetext`, a autonomia "< 1 min" não era traduzida e a lógica de estado não tinha testes. O cartão de Rede usava `span` como título, enquanto o de energia usava `h3`.
+
+**Solução.**
+
+- `src/lib/powerStatus.ts`: `describePower(status, waiting)` separa espera, indisponível, sem bateria, carregando, descarregando, carga completa, conectada sem carregar e o novo "Estado de carga desconhecido"; calcula fonte, nível (baixa < 20%, média < 50%) e alerta de bateria baixa apenas sem carregar. `formatRemaining` recebe o texto traduzido para menos de um minuto.
+- `PowerCard.tsx`: recebe `waiting` do Painel (`!stats`) e mostra "Aguardando a primeira leitura do sistema…" e "—"; texto "Bateria baixa" com `role="status"`, ícone `BatteryWarning` e cor do ícone acompanhando o nível; `aria-valuetext` com porcentagem e estado; detalhes omitidos quando não há dado e cartão mais compacto sem bateria.
+- `DashboardPage.tsx`: passa `waiting` e usa `h3` no título do cartão de Rede.
+- Traduções pt/en/es: `dash_charge_unknown`, `dash_battery_low`, `dash_remaining_under_minute`.
+- Sem alteração no backend (`power.rs`) nem no evento `system-stats`.
+
+**Verificação (2026-12-16).**
+
+- `npm run build` (inclui `tsc`): aprovado.
+- `node --test tests/*.test.mjs`: 219/219 aprovados, incluindo o novo `tests/power-status.test.mjs` (5 testes).
+- `git diff --check`: sem problemas.
+- Chromium (Playwright) com IPC Tauri simulado e eventos `system-stats` fictícios, 1366×768: espera ("Aguardando a primeira leitura do sistema…", "—"); desktop sem bateria ("Sem bateria", Tomada); notebook carregando a 8% (sem alerta de bateria baixa, `aria-valuetext` "8% · Carregando"); descarregando a 12% ("Descarregando · Bateria baixa", autonomia "menos de 1 min"); fonte e carga desconhecidas ("Estado de carga desconhecido" com 62%); energia não informada ("Indisponível"). Cartão de Rede com `h3`; nenhum texto abaixo de 12 px; sem erros de página.
+
+**Limites.** Sem teste com bateria real nem no WebView2 do Tauri; os estados foram simulados no navegador.

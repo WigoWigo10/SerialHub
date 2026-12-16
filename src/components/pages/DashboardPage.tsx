@@ -336,13 +336,13 @@ export function DashboardPage() {
         <section aria-labelledby="dash-power-title" className="space-y-3">
           <h2 id="dash-power-title" className={sectionTitleClass}><Zap size={16} aria-hidden="true" /> {t('dash_power_title')}</h2>
           <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-2">
-            <PowerCard status={stats?.power} t={t} />
+            <PowerCard status={stats?.power} waiting={!stats} t={t} />
 
             <div className="flex flex-col justify-center space-y-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-col gap-2">
                 <div className="flex shrink-0 items-center gap-3">
                   <Globe size={18} className="text-blue-500" aria-hidden="true" />
-                  <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{t('dash_network')}</span>
+                  <h3 className="text-sm font-bold text-slate-700 dark:text-slate-200">{t('dash_network')}</h3>
                 </div>
                 {stats?.net_interfaces?.length ? (
                   <ul className="space-y-2" aria-label={t('dash_host_network_traffic')}>

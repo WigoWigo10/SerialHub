@@ -326,3 +326,22 @@ Verificação:
   - nenhuma rolagem horizontal e nenhum erro de página.
 
 Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor de tela nem Linux. Os contadores de TX/RX dependem dos eventos `serial-data` e `serial-tx` já existentes.
+
+## Bluetooth LE: retenção, representação e controles
+
+**Problema.** A tela de notificações GATT limitava o histórico a 100 eventos e retirava os mais antigos sem contagem, apresentava valores apenas em HEX, mantinha valores de uma sessão encerrada sem identificar a origem, repetia alertas a cada falha transitória da verificação de conexão (2 s), mostrava mensagem genérica sem detalhe para erros desconhecidos e não oferecia limpar, pausar ou copiar. O botão "Ler" não identificava a característica para leitores de tela e o selo de transporte usava 11 px.
+
+**Solução.**
+
+- `src/lib/bleFormat.ts`: `appendRetained` (retenção com contagem explícita de retirados), `bytesToText` (UTF-8 derivado dos bytes originais; sequências inválidas marcadas com U+FFFD e sinalizadas), `gattName` (subconjunto dos nomes do Bluetooth SIG, somente para UUIDs na base Bluetooth), `nextFailureStreak` (alerta apenas na 3ª falha transitória consecutiva) e `errorDetail`.
+- `BluetoothPage.tsx`: valores lidos e notificados guardados como bytes; seletor HEX/TXT; contador "Retirados do histórico da tela · limite 100" ao lado do contador de eventos perdidos no backend; ao desconectar ou perder a conexão, assinaturas são encerradas e os valores ficam marcados como da conexão anterior com o dispositivo; pausar exibição (a recepção continua e os novos eventos são contados), copiar e limpar; painel de notificações redimensionável (`resize-y`); nomes SIG em serviços, características e anúncios; operação em andamento indicada no cabeçalho; alerta com botão de fechar e detalhe do erro desconhecido; `aria-label` de "Ler" com nome e UUID; selo com 12 px.
+- Nenhuma alteração no contrato IPC `ble_*` nem no backend.
+
+**Verificação (2026-12-16).**
+
+- `npm run build`: aprovado.
+- `node --test tests/*.test.mjs`: 205/205 aprovados, incluindo o novo `tests/ble-format.test.mjs` (5 testes).
+- `git diff --check`: sem problemas.
+- Chromium (Playwright) com IPC Tauri simulado e dispositivo fictício, sem adaptador Bluetooth real: tema escuro 1366×768 e claro 800×600. Leitura `4F 6C C3 A1` exibida como HEX e como `TXT · Olá`; bytes `41 FF 42` exibidos com aviso de UTF-8 inválido; 240 notificações simuladas mantiveram 100 na tela e contaram 140 retiradas; pausa congelou a lista e contou 80 novos eventos; duas falhas `timeout` seguidas não geraram alerta, a terceira gerou e a conexão foi mantida; perda de conexão gerou alerta fechável e o aviso de valores da conexão anterior; nenhum texto abaixo de 12 px, sem overflow horizontal e sem erros de página.
+
+**Limites.** Sem teste com adaptador e dispositivo BLE reais. A lista de nomes SIG é parcial; UUIDs fora dela continuam exibidos crus. A cópia usa `navigator.clipboard` e não foi verificada no WebView do Tauri.

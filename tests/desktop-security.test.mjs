@@ -18,6 +18,13 @@ test('the production CSP permits native IPC and only local scripts', () => {
   assert.equal(config.build.devUrl, 'http://127.0.0.1:1420');
 });
 
+test('images are served locally; no third-party image hosts are allowed', () => {
+  const { csp, devCsp } = config.app.security;
+  for (const policy of [csp, devCsp]) {
+    assert.deepEqual(policy['img-src'].split(' '), ["'self'", 'data:']);
+  }
+});
+
 test('native capabilities are limited to the local main webview', async () => {
   assert.deepEqual(capability.windows, ['main']);
   assert.equal(capability.remote, undefined);

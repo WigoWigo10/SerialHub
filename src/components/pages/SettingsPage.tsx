@@ -1,231 +1,207 @@
-﻿import { useShallow } from "zustand/react/shallow";
-import {
-  Laptop, Moon, Sun, Globe, SlidersHorizontal, 
-  Terminal, Info, CheckCircle2, Github, ExternalLink 
-} from "lucide-react";
-import { openUrl } from '@tauri-apps/plugin-opener';
+﻿import { useState, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { CheckCircle2, ExternalLink, Github, Info, Laptop, Monitor, Moon, SlidersHorizontal, Sun, Terminal, Globe, RotateCcw } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { version } from "../../../src-tauri/tauri.conf.json";
-import { useSettingsStore } from "../../stores/settingsStore";
+import { DISPLAY_DEFAULTS, useSettingsStore, type ThemePreference } from "../../stores/settingsStore";
+import { DASHBOARD_REFRESH_RATES, normalizeRefreshRate } from "../../lib/dashboardRefresh";
 import { useLanguage } from "../../hooks/useLanguage";
+import type { LanguageKey } from "../../i18n/translations";
+import { ModalDialog } from "../ui/ModalDialog";
+
+const PRODUCT_NAME = "SerialHub";
+const REPOSITORY_URL = "https://github.com/WigoWigo10/SerialHub";
+// Ícones empacotados localmente (sem requisição a terceiros; funcionam offline).
+const TECHNOLOGIES = [
+  { name: "Rust", icon: new URL("../../assets/settings/rust.svg", import.meta.url).href, style: "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-800/50 dark:bg-orange-900/20 dark:text-orange-300" },
+  { name: "Tauri", icon: new URL("../../assets/settings/tauri.svg", import.meta.url).href, style: "border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-800/50 dark:bg-teal-900/20 dark:text-teal-300" },
+  { name: "React", icon: new URL("../../assets/settings/react.svg", import.meta.url).href, style: "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800/50 dark:bg-sky-900/20 dark:text-sky-300" },
+  { name: "TypeScript", icon: new URL("../../assets/settings/typescript.svg", import.meta.url).href, style: "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800/50 dark:bg-blue-900/20 dark:text-blue-300" },
+];
+
+const sectionTitle = "flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200";
+const card = "rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900";
+const optionBase = "relative flex cursor-pointer items-center gap-3 rounded-lg border-2 p-3 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-blue-500 motion-safe:transition-colors";
+const optionOn = "border-blue-600 bg-blue-50 dark:border-blue-400 dark:bg-blue-950/40";
+const optionOff = "border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700";
+const secondaryButton = "rounded-md border border-slate-300 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800";
+
+const themes: { value: ThemePreference; label: LanguageKey; icon: ReactNode; preview: string }[] = [
+  { value: "dark", label: "dark_mode", icon: <Moon size={16} aria-hidden="true" />, preview: "bg-slate-950 border-slate-700" },
+  { value: "light", label: "light_mode", icon: <Sun size={16} aria-hidden="true" />, preview: "bg-white border-slate-300" },
+  { value: "system", label: "settings_theme_system", icon: <Monitor size={16} aria-hidden="true" />, preview: "bg-gradient-to-r from-white from-50% to-slate-950 to-50% border-slate-400" },
+];
+
+const languages = [
+  { value: "pt-BR", flag: new URL("../../assets/settings/flag-br.svg", import.meta.url).href, label: "Português (Brasil)" },
+  { value: "en-US", flag: new URL("../../assets/settings/flag-us.svg", import.meta.url).href, label: "English (US)" },
+  { value: "es", flag: new URL("../../assets/settings/flag-es.svg", import.meta.url).href, label: "Español" },
+] as const;
+
+function Choice({ name, checked, onSelect, children }: { name: string; checked: boolean; onSelect: () => void; children: ReactNode }) {
+  return (
+    <label className={`${optionBase} ${checked ? optionOn : optionOff}`}>
+      <input type="radio" name={name} checked={checked} onChange={onSelect} className="sr-only" />
+      {children}
+      {checked && <CheckCircle2 size={18} className="ml-auto shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />}
+    </label>
+  );
+}
 
 export function SettingsPage() {
-  const { 
-    theme, setTheme, 
-    language, setLanguage 
-  } = useSettingsStore(
-    useShallow((state) => ({
-      theme: state.theme,
-      setTheme: state.setTheme,
-      language: state.language,
-      setLanguage: state.setLanguage,
-    })),
-  );
-
+  const settings = useSettingsStore(useShallow(state => ({
+    themePreference: state.themePreference,
+    setThemePreference: state.setThemePreference,
+    language: state.language,
+    setLanguage: state.setLanguage,
+    viewMode: state.viewMode,
+    setViewMode: state.setViewMode,
+    localEcho: state.localEcho,
+    toggleLocalEcho: state.toggleLocalEcho,
+    showTimestamp: state.showTimestamp,
+    toggleTimestamp: state.toggleTimestamp,
+    dashboardRefreshRate: state.dashboardRefreshRate,
+    setDashboardRefreshRate: state.setDashboardRefreshRate,
+    resetDisplayPreferences: state.resetDisplayPreferences,
+  })));
   const { t } = useLanguage();
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [linkFailed, setLinkFailed] = useState(false);
+  const refreshRate = normalizeRefreshRate(settings.dashboardRefreshRate);
+  const atDefaults = settings.viewMode === DISPLAY_DEFAULTS.viewMode && settings.localEcho === DISPLAY_DEFAULTS.localEcho
+    && settings.showTimestamp === DISPLAY_DEFAULTS.showTimestamp && refreshRate === DISPLAY_DEFAULTS.dashboardRefreshRate;
+
+  function selectTheme(value: ThemePreference) {
+    const systemDark = typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    settings.setThemePreference(value, systemDark);
+  }
+
+  async function openRepository() {
+    setLinkFailed(false);
+    try {
+      await openUrl(REPOSITORY_URL);
+    } catch {
+      setLinkFailed(true);
+    }
+  }
 
   return (
-    <div className="flex-1 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 h-full overflow-y-auto animate-in fade-in zoom-in-95 transition-colors duration-300">
-      
-      <div className="max-w-5xl mx-auto p-8 space-y-12">
+    <div className="h-full flex-1 overflow-y-auto bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-200">
+      <div className="mx-auto max-w-4xl space-y-6 p-6">
+        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
+          <div>
+            <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-900 dark:text-slate-100">
+              <SlidersHorizontal className="text-blue-600 dark:text-blue-400" size={22} aria-hidden="true" />
+              {t("settings_title")}
+            </h1>
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">{t("settings_subtitle")}</p>
+          </div>
+          <span className="rounded-full border border-slate-300 bg-white px-3 py-1 font-mono text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+            <span className="sr-only">{t("settings_version")} </span>v{version}
+          </span>
+        </header>
 
-        <div className="flex items-center justify-between pb-6 border-b border-slate-200 dark:border-slate-800">
-            <div>
-                <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-3">
-                    <SlidersHorizontal className="text-blue-500" size={32} />
-                    {t('settings_title')}
-                </h1>
-                <p className="text-slate-500 dark:text-slate-400 mt-2 text-lg">
-                    {t('settings_subtitle')}
-                </p>
-            </div>
-            <div className="px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-500">
-                v{version}
-            </div>
-        </div>
-
-        <section className="space-y-6">
-            <div className="flex items-center gap-2 text-sm font-bold text-blue-500 uppercase tracking-widest">
-                <Laptop size={16} /> {t('appearance')}
-            </div>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                
-                <button 
-                    onClick={() => setTheme('dark')}
-                    className={`group relative flex flex-col p-4 rounded-xl border-2 transition-all duration-300
-                    ${theme === 'dark' 
-                        ? 'bg-slate-100 dark:bg-slate-900/50 border-blue-500 shadow-[0_0_20px_rgba(59,130,246,0.15)] scale-[1.02]' 
-                        : 'bg-white dark:bg-slate-900/20 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-900/40'}`}
-                >
-                    <div className="w-full h-24 rounded-lg bg-slate-950 border border-slate-800 mb-4 overflow-hidden flex relative shadow-inner">
-                        <div className="w-1/4 h-full bg-slate-900 border-r border-slate-800 flex flex-col gap-2 p-2">
-                            <div className="w-full h-2 bg-slate-700 rounded-full opacity-50"></div>
-                            <div className="w-2/3 h-2 bg-slate-800 rounded-full opacity-50"></div>
-                        </div>
-                        <div className="flex-1 p-3 flex flex-col gap-2">
-                            <div className="w-1/3 h-2 bg-blue-500/40 rounded-full"></div>
-                        </div>
-                        <div className="absolute bottom-2 right-2 p-2 rounded-full bg-slate-800 text-slate-400 shadow-lg">
-                            <Moon size={16} />
-                        </div>
-                    </div>
-                    <div className="flex items-center justify-between w-full">
-                        <h3 className={`font-bold text-lg ${theme === 'dark' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-700 dark:text-slate-300'}`}>
-                            {t('dark_mode')}
-                        </h3>
-                        {theme === 'dark' && <CheckCircle2 className="text-blue-500 animate-in zoom-in" size={24} />}
-                    </div>
-                </button>
-
-                <button 
-                    onClick={() => setTheme('light')}
-                    className={`group relative flex flex-col p-4 rounded-xl border-2 transition-all duration-300
-                    ${theme === 'light' 
-                        ? 'bg-blue-50 dark:bg-slate-100 border-blue-500 shadow-[0_0_20px_rgba(59,130,246,0.3)] scale-[1.02]' 
-                        : 'bg-white dark:bg-slate-900/20 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800/50'}`}
-                >
-                    <div className="w-full h-24 rounded-lg bg-white border border-slate-200 mb-4 overflow-hidden flex relative shadow-inner">
-                        <div className="w-1/4 h-full bg-slate-50 border-r border-slate-200 flex flex-col gap-2 p-2">
-                            <div className="w-full h-2 bg-slate-300 rounded-full"></div>
-                            <div className="w-2/3 h-2 bg-slate-200 rounded-full"></div>
-                        </div>
-                        <div className="flex-1 p-3 flex flex-col gap-2">
-                            <div className="w-1/3 h-2 bg-blue-500 rounded-full"></div>
-                        </div>
-                        <div className="absolute bottom-2 right-2 p-2 rounded-full bg-white text-orange-500 shadow-lg border border-slate-100">
-                            <Sun size={16} />
-                        </div>
-                    </div>
-                    <div className="flex items-center justify-between w-full">
-                        <h3 className={`font-bold text-lg ${theme === 'light' ? 'text-blue-600 dark:text-slate-900' : 'text-slate-700 dark:text-slate-300'}`}>
-                            {t('light_mode')}
-                        </h3>
-                        {theme === 'light' && <CheckCircle2 className="text-blue-600 animate-in zoom-in" size={24} />}
-                    </div>
-                </button>
-
-            </div>
+        <section aria-labelledby="settings-theme" className="space-y-3">
+          <h2 id="settings-theme" className={sectionTitle}><Laptop size={16} aria-hidden="true" />{t("appearance")}</h2>
+          <div role="radiogroup" aria-labelledby="settings-theme" className="grid gap-3 sm:grid-cols-3">
+            {themes.map(option => (
+              <Choice key={option.value} name="settings-theme" checked={settings.themePreference === option.value} onSelect={() => selectTheme(option.value)}>
+                <span aria-hidden="true" className={`h-8 w-12 shrink-0 rounded border ${option.preview}`} />
+                <span className="flex items-center gap-1.5 text-sm font-medium">{option.icon}{t(option.label)}</span>
+              </Choice>
+            ))}
+          </div>
+          {settings.themePreference === "system" && <p className="text-xs text-slate-600 dark:text-slate-400">{t("settings_theme_system_hint")}</p>}
         </section>
 
-        <section className="space-y-6 pt-6 border-t border-slate-200 dark:border-slate-800/50">
-            <div className="flex items-center gap-2 text-sm font-bold text-emerald-500 uppercase tracking-widest">
-                <Globe size={16} /> {t('region_language')}
-            </div>
-            
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-
-                <button 
-                    onClick={() => setLanguage('en-US')}
-                    className={`relative flex items-center p-3 rounded-xl border-2 transition-all duration-300 group
-                    ${language === 'en-US' 
-                        ? 'bg-emerald-50 dark:bg-slate-900/50 border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.15)]' 
-                        : 'bg-white dark:bg-slate-900/20 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-900/40'}`}
-                >
-                    <img 
-                        src="https://hatscripts.github.io/circle-flags/flags/us.svg" 
-                        alt="USA Flag"
-                        className="h-10 w-10 mr-4 shadow-md rounded-full group-hover:scale-110 transition-transform"
-                    />
-                    <div className="text-left flex-1 min-w-0">
-                        <h3 className={`font-bold text-sm ${language === 'en-US' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300'}`}>English (US)</h3>
-                        <p className="text-[10px] text-slate-500">United States</p>
-                    </div>
-                    {language === 'en-US' && <div className="text-emerald-500 animate-in zoom-in"><CheckCircle2 size={18} /></div>}
-                </button>
-
-                <button 
-                    onClick={() => setLanguage('pt-BR')}
-                    className={`relative flex items-center p-3 rounded-xl border-2 transition-all duration-300 group
-                    ${language === 'pt-BR' 
-                        ? 'bg-emerald-50 dark:bg-slate-900/50 border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.15)]' 
-                        : 'bg-white dark:bg-slate-900/20 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-900/40'}`}
-                >
-                    <img 
-                        src="https://hatscripts.github.io/circle-flags/flags/br.svg" 
-                        alt="Brazil Flag"
-                        className="h-10 w-10 mr-4 shadow-md rounded-full group-hover:scale-110 transition-transform"
-                    />
-                    <div className="text-left flex-1 min-w-0">
-                        <h3 className={`font-bold text-sm ${language === 'pt-BR' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300'}`}>Português</h3>
-                        <p className="text-[10px] text-slate-500">Brasil</p>
-                    </div>
-                    {language === 'pt-BR' && <div className="text-emerald-500 animate-in zoom-in"><CheckCircle2 size={18} /></div>}
-                </button>
-
-                <button 
-                    onClick={() => setLanguage('es')}
-                    className={`relative flex items-center p-3 rounded-xl border-2 transition-all duration-300 group
-                    ${language === 'es' 
-                        ? 'bg-emerald-50 dark:bg-slate-900/50 border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.15)]' 
-                        : 'bg-white dark:bg-slate-900/20 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-900/40'}`}
-                >
-                    <img 
-                        src="https://hatscripts.github.io/circle-flags/flags/es.svg" 
-                        alt="Spain Flag"
-                        className="h-10 w-10 mr-4 shadow-md rounded-full group-hover:scale-110 transition-transform"
-                    />
-                    <div className="text-left flex-1 min-w-0">
-                        <h3 className={`font-bold text-sm ${language === 'es' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300'}`}>Español</h3>
-                        <p className="text-[10px] text-slate-500">España</p>
-                    </div>
-                    {language === 'es' && <div className="text-emerald-500 animate-in zoom-in"><CheckCircle2 size={18} /></div>}
-                </button>
-
-            </div>
+        <section aria-labelledby="settings-language" className="space-y-3">
+          <h2 id="settings-language" className={sectionTitle}><Globe size={16} aria-hidden="true" />{t("region_language")}</h2>
+          <div role="radiogroup" aria-labelledby="settings-language" className="grid gap-3 sm:grid-cols-3">
+            {languages.map(option => (
+              <Choice key={option.value} name="settings-language" checked={settings.language === option.value} onSelect={() => settings.setLanguage(option.value)}>
+                <img src={option.flag} alt="" aria-hidden="true" className="h-8 w-8 shrink-0 rounded-full shadow-sm" />
+                <span lang={option.value} className="text-sm font-medium">{option.label}</span>
+              </Choice>
+            ))}
+          </div>
         </section>
 
-        <section className="space-y-6 pt-6 border-t border-slate-200 dark:border-slate-800/50">
-            <div className="flex items-center gap-2 text-sm font-bold text-violet-500 uppercase tracking-widest">
-                <Info size={16} /> {t('about')}
+        <section aria-labelledby="settings-display" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="settings-display" className={sectionTitle}><Terminal size={16} aria-hidden="true" />{t("settings_display")}</h2>
+            <button type="button" disabled={atDefaults} onClick={() => setConfirmReset(true)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium ${secondaryButton}`}>
+              <RotateCcw size={14} aria-hidden="true" />{t("settings_reset")}
+            </button>
+          </div>
+          <div className={`${card} grid gap-4 sm:grid-cols-2`}>
+            <fieldset className="space-y-2">
+              <legend className="text-xs font-semibold text-slate-700 dark:text-slate-300">{t("settings_monitor_view")}</legend>
+              <div className="flex gap-2">
+                {(["ASCII", "HEX"] as const).map(mode => (
+                  <label key={mode} className={`flex-1 cursor-pointer rounded-md border-2 px-3 py-1.5 text-center text-xs font-semibold focus-within:outline focus-within:outline-2 focus-within:outline-blue-500 ${settings.viewMode === mode ? optionOn : optionOff}`}>
+                    <input type="radio" name="settings-view-mode" className="sr-only" checked={settings.viewMode === mode} onChange={() => settings.setViewMode(mode)} />
+                    {mode}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <div className="space-y-2">
+              <label htmlFor="settings-refresh" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">{t("dash_refresh_rate")}</label>
+              <select id="settings-refresh" aria-describedby="settings-refresh-hint" value={String(refreshRate)}
+                onChange={event => settings.setDashboardRefreshRate(normalizeRefreshRate(event.target.value === "auto" ? "auto" : Number(event.target.value)))}
+                className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 dark:border-slate-700 dark:bg-slate-950">
+                {DASHBOARD_REFRESH_RATES.map(rate => <option key={rate} value={String(rate)}>{rate === "auto" ? t("dash_refresh_auto") : `${rate} Hz`}</option>)}
+              </select>
+              <p id="settings-refresh-hint" className="text-xs text-slate-600 dark:text-slate-400">{t("settings_refresh_hint")}</p>
             </div>
-            
-            <div className="bg-slate-50 dark:bg-slate-900/50 p-6 rounded-xl border border-slate-200 dark:border-slate-800 flex gap-6 items-start">
-                
-                <div className="p-3 bg-violet-100 dark:bg-violet-500/10 text-violet-600 dark:text-violet-400 rounded-lg h-fit shrink-0">
-                    <Terminal size={32} />
-                </div>
-                
-                <div className="flex-1">
-                    <h4 className="font-bold text-slate-800 dark:text-slate-200 text-xl">SerialHub Desktop</h4>
-                    
-                    <p className="text-slate-600 dark:text-slate-400 text-sm mt-3 leading-relaxed max-w-2xl">
-                        {t('about_description')}
-                    </p>
-
-                    <div className="mt-4">
-                        <button 
-                            onClick={() => openUrl("https://github.com/WigoWigo10/SerialHub")}
-                            className="inline-flex items-center gap-2 px-4 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
-                        >
-                            <Github size={16} />
-                            {t('visit_repo')}
-                            <ExternalLink size={12} className="opacity-50" />
-                        </button>
-                    </div>
-
-                    <div className="mt-6 flex flex-wrap gap-3">
-                        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-orange-100/50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800/50 text-xs font-bold text-orange-700 dark:text-orange-400">
-                            <img src="https://cdn.simpleicons.org/rust/ea580c" alt="Rust" className="w-4 h-4" />
-                            <span>Rust (Core)</span>
-                        </div>
-                        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-teal-100/50 dark:bg-teal-900/20 border border-teal-200 dark:border-teal-800/50 text-xs font-bold text-teal-700 dark:text-teal-400">
-                            <img src="https://cdn.simpleicons.org/tauri/24c8db" alt="Tauri" className="w-4 h-4" />
-                            <span>Tauri v2</span>
-                        </div>
-                        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-100/50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800/50 text-xs font-bold text-blue-700 dark:text-blue-400">
-                            <img src="https://cdn.simpleicons.org/react/61dafb" alt="React" className="w-4 h-4" />
-                            <span>React 18</span>
-                        </div>
-                        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-100/50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800/50 text-xs font-bold text-blue-800 dark:text-blue-300">
-                            <img src="https://cdn.simpleicons.org/typescript/3178c6" alt="TypeScript" className="w-4 h-4" />
-                            <span>TypeScript</span>
-                        </div>
-                    </div>
-                </div>
-            </div>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" checked={settings.localEcho} onChange={settings.toggleLocalEcho} className="mt-0.5 accent-blue-600" />
+              <span>{t("settings_local_echo")}<span className="block text-xs text-slate-600 dark:text-slate-400">{t("settings_local_echo_hint")}</span></span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" checked={settings.showTimestamp} onChange={settings.toggleTimestamp} className="mt-0.5 accent-blue-600" />
+              <span>{t("settings_timestamp")}<span className="block text-xs text-slate-600 dark:text-slate-400">{t("settings_timestamp_hint")}</span></span>
+            </label>
+          </div>
         </section>
 
+        <section aria-labelledby="settings-about" className="space-y-3">
+          <h2 id="settings-about" className={sectionTitle}><Info size={16} aria-hidden="true" />{t("about")}</h2>
+          <div className={`${card} space-y-3`}>
+            <p className="text-base font-semibold text-slate-900 dark:text-slate-100">{PRODUCT_NAME}</p>
+            <p className="max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-slate-400">{t("about_description")}</p>
+            <ul aria-label={t("settings_built_with")} className="flex flex-wrap gap-2">
+              {TECHNOLOGIES.map(tech => (
+                <li key={tech.name} className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${tech.style}`}>
+                  <img src={tech.icon} alt="" aria-hidden="true" className="h-4 w-4" />{tech.name}
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" onClick={() => void openRepository()}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold ${secondaryButton}`}>
+                <Github size={16} aria-hidden="true" />
+                {t("visit_repo")}
+                <ExternalLink size={12} aria-hidden="true" />
+              </button>
+              {linkFailed && <p role="alert" className="break-all text-xs text-red-700 dark:text-red-300">{t("settings_link_failed")} {REPOSITORY_URL}</p>}
+            </div>
+          </div>
+        </section>
       </div>
+
+      {confirmReset && (
+        <ModalDialog labelledBy="settings-reset-title" onClose={() => setConfirmReset(false)}>
+          <h2 id="settings-reset-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">{t("settings_reset_title")}</h2>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">{t("settings_reset_body")}</p>
+          <div className="mt-5 flex justify-end gap-2">
+            <button type="button" onClick={() => setConfirmReset(false)} className={`px-3 py-1.5 text-sm ${secondaryButton}`}>{t("settings_cancel")}</button>
+            <button type="button" onClick={() => { settings.resetDisplayPreferences(); setConfirmReset(false); }}
+              className="rounded-md bg-blue-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500">{t("settings_reset_confirm")}</button>
+          </div>
+        </ModalDialog>
+      )}
     </div>
   );
 }

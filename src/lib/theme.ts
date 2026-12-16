@@ -12,12 +12,24 @@ export function startThemeSync() {
     root.style.colorScheme = theme;
   };
 
+  // Preferência 'system': acompanha prefers-color-scheme do sistema operacional.
+  const media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : undefined;
+  const followSystem = () => {
+    if (media) useSettingsStore.getState().applySystemTheme(media.matches);
+  };
+  media?.addEventListener?.("change", followSystem);
+  // Na abertura, resolve sem animação de entrada.
+  if (media && useSettingsStore.getState().themePreference === "system") {
+    useSettingsStore.setState({ theme: media.matches ? "dark" : "light" });
+  }
+
   applyTheme(useSettingsStore.getState().theme);
   const unsubscribe = useSettingsStore.subscribe((state, previous) => {
     if (state.theme !== previous.theme) applyTheme(state.theme);
   });
 
   return () => {
+    media?.removeEventListener?.("change", followSystem);
     unsubscribe();
     cancelThemeTransition();
   };

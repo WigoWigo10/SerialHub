@@ -6,10 +6,35 @@ import type { SerialConnectionState } from '../lib/serialConnection';
 import type { SerialRecordingState } from '../lib/serialConnection';
 import type { SerialParameters } from '../lib/serialActions';
 
+export type ThemePreference = 'dark' | 'light' | 'system';
+
+/** Valores padrão das preferências do Monitor e do Painel. */
+export const DISPLAY_DEFAULTS = {
+  viewMode: 'ASCII' as 'ASCII' | 'HEX',
+  localEcho: false,
+  showTimestamp: false,
+  dashboardRefreshRate: 'auto' as DashboardRefreshRate,
+};
+
+/**
+ * Migra o estado persistido. Versão 0 só tinha `theme`; a preferência
+ * explícita passa a ser `themePreference`, preservando o tema escolhido.
+ */
+export function migrateSettings(persisted: unknown, version: number): Record<string, unknown> {
+  const state = persisted && typeof persisted === 'object' ? { ...(persisted as Record<string, unknown>) } : {};
+  if (version < 1 && !Object.prototype.hasOwnProperty.call(state, 'themePreference')) {
+    state.themePreference = state.theme === 'light' ? 'light' : 'dark';
+  }
+  return state;
+}
+
 export type ActivityMode = 'SERIAL' | 'SETTINGS' | 'DASHBOARD' | 'monitor' | 'BLUETOOTH' | 'SPY' | 'MQTT';
 
 interface SettingsState {
+  /** Tema aplicado (resolvido). */
   theme: 'dark' | 'light';
+  /** Escolha do usuário; 'system' acompanha o Windows. */
+  themePreference: ThemePreference;
   viewMode: 'ASCII' | 'HEX';
   localEcho: boolean;
   showTimestamp: boolean;
@@ -42,6 +67,9 @@ interface SettingsState {
   isSidebarOpen: boolean;
 
   setTheme: (theme: 'dark' | 'light') => void;
+  setThemePreference: (preference: ThemePreference, systemDark?: boolean) => void;
+  applySystemTheme: (dark: boolean) => void;
+  resetDisplayPreferences: () => void;
   setLanguage: (lang: 'pt-BR' | 'en-US' | 'es') => void;
   setViewMode: (mode: 'ASCII' | 'HEX') => void;
   toggleLocalEcho: () => void;
@@ -64,6 +92,7 @@ export const useSettingsStore = create<SettingsState>()(
   persist(
     (set, get) => ({
       theme: 'dark',
+      themePreference: 'dark',
       viewMode: 'ASCII',
       localEcho: false,
       showTimestamp: false,
@@ -114,7 +143,21 @@ export const useSettingsStore = create<SettingsState>()(
       activityMode: 'SERIAL',
       isSidebarOpen: true,
 
-      setTheme: (theme) => transitionTheme(theme, get().theme, () => set({ theme })),
+      setTheme: (theme) => {
+        set({ themePreference: theme });
+        transitionTheme(theme, get().theme, () => set({ theme }));
+      },
+      setThemePreference: (preference, systemDark) => {
+        set({ themePreference: preference });
+        const theme = preference === 'system' ? (systemDark ? 'dark' : 'light') : preference;
+        transitionTheme(theme, get().theme, () => set({ theme }));
+      },
+      applySystemTheme: (dark) => {
+        if (get().themePreference !== 'system') return;
+        const theme = dark ? 'dark' : 'light';
+        transitionTheme(theme, get().theme, () => set({ theme }));
+      },
+      resetDisplayPreferences: () => set({ ...DISPLAY_DEFAULTS }),
       setLanguage: (lang) => set({ language: lang }),
       setViewMode: (mode) => set({ viewMode: mode }),
       toggleLocalEcho: () => set((state) => ({ localEcho: !state.localEcho })),
@@ -140,8 +183,11 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: 'serialhub-settings',
+      version: 1,
+      migrate: (persisted, version) => migrateSettings(persisted, version) as unknown as SettingsState,
       partialize: (state) => ({ 
         theme: state.theme,
+        themePreference: state.themePreference,
         viewMode: state.viewMode,
         localEcho: state.localEcho,
         showTimestamp: state.showTimestamp,

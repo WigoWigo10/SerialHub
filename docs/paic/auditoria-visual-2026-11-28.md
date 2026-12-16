@@ -366,3 +366,22 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
 - Chromium (Playwright) com IPC Tauri simulado e portas fictícias `SIM-A`/`SIM-B`, sem abrir porta real: motivo de bloqueio passou por "Porta A: selecione uma porta", "Porta B: selecione uma porta", "Selecione duas portas distintas" e desapareceu com a configuração válida; falha simulada no início mostrou contexto e detalhe e foi fechada; ponte simulada com 2048 B/s e 128 B/s exibiu "2 KB/s", "129 B/s" e 16 bytes não encaminhados; ao trocar para Spy, a sessão anterior ficou marcada como "Última sessão · Ponte Serial"; 150 blocos simulados mantiveram 48 na tela e contaram 102 retirados, além de 12 sobrescritas do backend; TXT mostrou `OK\r\n`, aviso de UTF-8 inválido e aviso de caractere partido; pausa congelou a lista; sem texto abaixo de 12 px, sem overflow em 1366×768 e 800×600, sem erros de página.
 
 **Limites.** Sem teste com portas, pares virtuais ou hardware reais. A taxa usa os totais consultados a cada ~350 ms com janela mínima de ~1 s e não substitui medição no dispositivo. "Recebidos e não encaminhados" inclui bytes em trânsito durante a sessão. A cópia usa `navigator.clipboard` e não foi verificada no WebView do Tauri. Tema claro não foi capturado nesta rodada.
+
+## Configurações: recursos locais, semântica, preferências e tema do sistema
+
+**Problema.** Bandeiras e ícones eram carregados de `hatscripts.github.io` e `cdn.simpleicons.org`, liberados na CSP: quebravam offline, expunham o IP a terceiros a cada abertura e alargavam `img-src`. Tema e idioma eram botões sem estado acessível; as bandeiras tinham `alt` em inglês redundante; havia texto de 10 px, animações de escala sem respeito a movimento reduzido, selo "React 18" fixo, falha silenciosa ao abrir o repositório, título e espaçamentos desproporcionais, rótulos em caixa alta/Title Case e "España" para o idioma `es`. Preferências persistidas do Monitor e do Painel (exibição, eco local, horário, atualização visual) não tinham lugar central — a atualização visual do Painel não tinha nenhum controle na interface. Não havia opção de seguir o tema do Windows.
+
+**Solução.**
+
+- SVGs originais copiados para `src/assets/settings/` (origem e licenças em `SOURCES.md`) e referenciados por `new URL(..., import.meta.url)`; `img-src` de `csp` e `devCsp` passa a `'self' data:`, com teste de regressão em `tests/desktop-security.test.mjs`.
+- `SettingsPage.tsx`: tema e idioma como grupos de rádio nativos (estado anunciado, setas do teclado), imagens decorativas com `alt=""`, textos ≥ 12 px, sem animações de escala, selos sem número de versão, alerta com o endereço quando `openUrl` falha, cabeçalho e seções compactos, títulos em sentence case, "Español" sem país; nova seção "Monitor e Painel" ligada aos mesmos campos do store e "Restaurar padrões" com confirmação em `ModalDialog` (tema e idioma não mudam).
+- Tema "Sistema": `settingsStore` ganha `themePreference` (`dark | light | system`) persistido, `theme` continua sendo o tema aplicado (consumidores inalterados); `startThemeSync` resolve a preferência na abertura sem animação e acompanha `prefers-color-scheme`. Persistência passa à versão 1; `migrateSettings` preserva o tema já escolhido e os demais campos.
+
+**Verificação (2026-12-16).**
+
+- `npm run build` (inclui `tsc`): aprovado.
+- `node --test tests/*.test.mjs`: 214/214 aprovados, incluindo o novo `tests/settings-preferences.test.mjs` (4 testes: migração v0→v1, tema do sistema na abertura e em mudanças, preferência explícita ignorando o sistema, restauração sem alterar tema/idioma) e o novo teste de CSP.
+- `git diff --check`: sem problemas.
+- Chromium (Playwright) com IPC Tauri simulado, 800×600, movimento reduzido: estado v0 `{theme: 'light', viewMode: 'HEX', ...}` migrado para v1 com `themePreference: 'light'` e campos preservados; seleção "Sistema" aplicou escuro e mudou para claro ao alternar `prefers-color-scheme`; restaurar padrões voltou ASCII/eco desligado/Automático mantendo tema e idioma; falha simulada do `openUrl` mostrou o endereço; 7 imagens carregadas do pacote local; sem texto abaixo de 12 px, sem overflow e sem erros de página. As únicas requisições externas observadas eram scripts injetados pelo antivírus local no navegador de teste, não pelo app.
+
+**Limites.** Tema do sistema não verificado no WebView2 do Tauri nem com a troca real de tema do Windows. Abertura do repositório pelo `plugin-opener` não verificada no app empacotado.

@@ -103,10 +103,28 @@ test('an explicit theme ignores system changes', () => {
 
 test('restoring display defaults keeps theme and language', () => {
   environment(true);
-  store.setState({ themePreference: 'light', theme: 'light', language: 'es', viewMode: 'HEX', localEcho: true, showTimestamp: true, dashboardRefreshRate: 60 });
+  store.setState({ themePreference: 'light', theme: 'light', language: 'es', viewMode: 'HEX', localEcho: true, showTimestamp: true, dashboardRefreshRate: 60, lineEnding: 'LF', sendFormat: 'HEX', terminalFontSize: 22 });
   store.getState().resetDisplayPreferences();
   const state = store.getState();
-  assert.deepEqual({ viewMode: state.viewMode, localEcho: state.localEcho, showTimestamp: state.showTimestamp, dashboardRefreshRate: state.dashboardRefreshRate }, DISPLAY_DEFAULTS);
+  assert.deepEqual({ viewMode: state.viewMode, localEcho: state.localEcho, showTimestamp: state.showTimestamp, dashboardRefreshRate: state.dashboardRefreshRate,
+    lineEnding: state.lineEnding, sendFormat: state.sendFormat, terminalFontSize: state.terminalFontSize }, DISPLAY_DEFAULTS);
+  assert.deepEqual(DISPLAY_DEFAULTS, { viewMode: 'ASCII', localEcho: false, showTimestamp: false, dashboardRefreshRate: 'auto', lineEnding: 'CRLF', sendFormat: 'TXT', terminalFontSize: 14 });
   assert.equal(state.themePreference, 'light');
   assert.equal(state.language, 'es');
+});
+
+test('terminal font size is clamped and monitor send preferences are persisted', () => {
+  environment(true);
+  store.getState().setTerminalFontSize(99);
+  assert.equal(store.getState().terminalFontSize, 32);
+  store.getState().setTerminalFontSize(2);
+  assert.equal(store.getState().terminalFontSize, 8);
+  store.getState().setTerminalFontSize(Number.NaN);
+  assert.equal(store.getState().terminalFontSize, 14);
+  store.getState().setLineEnding('NONE');
+  store.getState().setSendFormat('HEX');
+  const persisted = store.persist.getOptions().partialize(store.getState());
+  assert.equal(persisted.lineEnding, 'NONE');
+  assert.equal(persisted.sendFormat, 'HEX');
+  assert.equal(persisted.terminalFontSize, 14);
 });

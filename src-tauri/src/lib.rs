@@ -268,6 +268,7 @@ pub fn run() {
             commands::serial_cmd::close_port,
             commands::serial_cmd::serial_connection_state,
             commands::serial_cmd::write_serial,
+            commands::serial_cmd::write_serial_bytes,
             commands::serial_cmd::set_control_pin,
             commands::serial_cmd::start_recording,
             commands::serial_cmd::stop_recording,

@@ -59,3 +59,9 @@ export function listenSafely<T>(
   }).catch(error => { if (!disposed) report(error); });
   return () => { if (!disposed) { disposed = true; stop?.(); } };
 }
+
+/** Horário local com milissegundos (HH:MM:SS.mmm) para o carimbo do terminal. */
+export function formatTimeBadge(date: Date): string {
+  const pad = (value: number, width = 2) => String(value).padStart(width, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+}

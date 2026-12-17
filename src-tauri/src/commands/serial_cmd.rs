@@ -150,6 +150,30 @@ pub fn write_serial(
     expected_session_id: Option<u64>,
     state: State<'_, SerialState>,
 ) -> Result<usize, String> {
+    write_bytes(&app, content.as_bytes(), expected_session_id, &state)
+}
+
+/// Envia bytes arbitrários (ex.: digitados em HEX). Mesmo caminho de
+/// sessão, captura, gravação e eventos de `write_serial`.
+#[command]
+pub fn write_serial_bytes(
+    app: AppHandle,
+    content: Vec<u8>,
+    expected_session_id: Option<u64>,
+    state: State<'_, SerialState>,
+) -> Result<usize, String> {
+    if content.is_empty() {
+        return Err("Nenhum byte para enviar".into());
+    }
+    write_bytes(&app, &content, expected_session_id, &state)
+}
+
+fn write_bytes(
+    app: &AppHandle,
+    bytes: &[u8],
+    expected_session_id: Option<u64>,
+    state: &SerialState,
+) -> Result<usize, String> {
     let mut port_guard = state.session.lock().map_err(|e| e.to_string())?;
     let session_id = port_guard.snapshot().session_id;
     if expected_session_id.is_some_and(|id| id != session_id) {
@@ -157,7 +181,6 @@ pub fn write_serial(
     }
 
     if let Some(port) = port_guard.connection.as_mut() {
-        let bytes = content.as_bytes();
         let transfer = transmit_reported(port, bytes, |accepted| {
             app.state::<Capture>().serial(session_id, true, accepted);
             if let Ok(mut recording) = state.recording.lock() {

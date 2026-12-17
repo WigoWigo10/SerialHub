@@ -25,6 +25,7 @@ commands.allow = [
   "close_port",
   "serial_connection_state",
   "write_serial",
+  "write_serial_bytes",
   "set_control_pin",
   "start_recording",
   "stop_recording",

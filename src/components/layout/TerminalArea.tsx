@@ -14,7 +14,8 @@ import {
   Unplug 
 } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
-import { useSettingsStore } from "../../stores/settingsStore";
+import { useSettingsStore, clampTerminalFont, DISPLAY_DEFAULTS } from "../../stores/settingsStore";
+import { formatTimeBadge } from "../../lib/serialPresentation";
 import { useLanguage } from "../../hooks/useLanguage";
 import { SerialPresentation, listenSafely } from "../../lib/serialPresentation";
 import { extendTerminalSelection } from "../../lib/terminalSelection";
@@ -22,6 +23,8 @@ import toast from "react-hot-toast";
 import { SerialAnalyzer } from "../bench/SerialAnalyzer";
 import { SerialRecordButton } from "./SerialRecordButton";
 import { HelpButton } from "../ui/HelpButton";
+
+const SCROLLBACK_LINES = 10000;
 
 interface ZoomFeedback {
   visible: boolean;
@@ -55,6 +58,14 @@ function terminalTheme(theme: 'dark' | 'light'): ITheme {
   };
 }
 
+function StatusPill({ onOpen, openLabel, className, children }: {
+  onOpen?: () => void; openLabel: string; className: string; children: React.ReactNode;
+}) {
+  // Com a barra lateral fechada a pílula vira um botão real para reabri-la.
+  if (onOpen) return <button type="button" onClick={onOpen} title={openLabel} className={className}>{children}<span className="sr-only">{openLabel}</span></button>;
+  return <div className={className}>{children}</div>;
+}
+
 export function TerminalArea() {
   const { t } = useLanguage();
   const serialSessionId = useSettingsStore(state => state.serialSessionId);
@@ -67,6 +78,11 @@ export function TerminalArea() {
   const [copyFeedback, setCopyFeedback] = useState(false);
   const [zoomFeedback, setZoomFeedback] = useState<ZoomFeedback>({ visible: false, size: 14 });
   const zoomTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
+  // Linhas que o xterm descartou do scrollback (contagem mínima: cada quebra
+  // de linha com o buffer cheio remove uma linha antiga).
+  const [trimmedLines, setTrimmedLines] = useState(0);
+  const trimmedRef = useRef(0);
+  const trimmedFrame = useRef<number>();
 
   const { 
     localEcho,
@@ -98,6 +114,8 @@ export function TerminalArea() {
     term.write('', () => {
       if (xtermRef.current !== term) return;
       term.reset();
+      trimmedRef.current = 0;
+      setTrimmedLines(0);
       isUserAtBottomRef.current = true;
       setShowScrollBtn(false);
     });
@@ -136,10 +154,7 @@ export function TerminalArea() {
   useEffect(() => { viewModeRef.current = viewMode; }, [viewMode]);
   useEffect(() => { localEchoRef.current = localEcho; }, [localEcho]);
 
-  const getTimeBadge = () => {
-    const now = new Date();
-    return `\x1b[2m[${now.toLocaleTimeString()}]\x1b[0m `;
-  };
+  const getTimeBadge = () => `\x1b[2m[${formatTimeBadge(new Date())}]\x1b[0m `;
 
   useEffect(() => {
     const tail = presentation.current.finish(showTimestampRef.current, getTimeBadge);
@@ -168,8 +183,20 @@ export function TerminalArea() {
             setCopyFeedback(true);
             clearTimeout(copyTimeout.current);
             copyTimeout.current = setTimeout(() => setCopyFeedback(false), 2000);
-          } catch (error) { toast.error(String(error)); }
+          } catch (error) { toast.error(`${t('copy_error')} ${error}`); }
       }
+  };
+
+  const applyFontSize = (size: number) => {
+      const term = xtermRef.current;
+      if (!term) return;
+      const newSize = clampTerminalFont(size);
+      term.options.fontSize = newSize;
+      fitAddonRef.current?.fit();
+      useSettingsStore.getState().setTerminalFontSize(newSize);
+      setZoomFeedback({ visible: true, size: newSize });
+      if (zoomTimeoutRef.current) clearTimeout(zoomTimeoutRef.current);
+      zoomTimeoutRef.current = setTimeout(() => setZoomFeedback(prev => ({ ...prev, visible: false })), 1500);
   };
 
   const handleWheel = (e: WheelEvent) => { 
@@ -178,18 +205,8 @@ export function TerminalArea() {
 
       if (e.ctrlKey) {
           e.preventDefault();
-          let newSize = term.options.fontSize || 14;
-          if (e.deltaY < 0) newSize += 1;
-          else newSize -= 1;
-          if (newSize < 8) newSize = 8;
-          if (newSize > 32) newSize = 32;
-
-          term.options.fontSize = newSize;
-          fitAddonRef.current?.fit();
-
-          setZoomFeedback({ visible: true, size: newSize });
-          if (zoomTimeoutRef.current) clearTimeout(zoomTimeoutRef.current);
-          zoomTimeoutRef.current = setTimeout(() => setZoomFeedback(prev => ({ ...prev, visible: false })), 1500);
+          const current = term.options.fontSize || DISPLAY_DEFAULTS.terminalFontSize;
+          applyFontSize(e.deltaY < 0 ? current + 1 : current - 1);
       } else {
           requestAnimationFrame(() => { if (xtermRef.current === term) checkPosition(term); });
       }
@@ -208,12 +225,12 @@ export function TerminalArea() {
     const term = new Terminal({
       cursorInactiveStyle: 'none',
       cursorStyle: 'underline',
-      fontSize: 14,
+      fontSize: clampTerminalFont(useSettingsStore.getState().terminalFontSize),
       fontFamily: '"JetBrains Mono", "Fira Code", monospace',
       theme: terminalTheme(useSettingsStore.getState().theme),
       minimumContrastRatio: 4.5,
       convertEol: true, 
-      scrollback: 10000,
+      scrollback: SCROLLBACK_LINES,
       disableStdin: true,
     });
 
@@ -238,6 +255,15 @@ export function TerminalArea() {
     const termElement = terminalRef.current;
     termElement.addEventListener('wheel', handleWheel, { passive: false });
     term.onScroll(() => checkPosition(term));
+    term.onLineFeed(() => {
+      const buffer = term.buffer.active;
+      if (buffer.length < term.rows + SCROLLBACK_LINES) return;
+      trimmedRef.current++;
+      if (trimmedFrame.current === undefined) trimmedFrame.current = requestAnimationFrame(() => {
+        trimmedFrame.current = undefined;
+        if (xtermRef.current === term) setTrimmedLines(trimmedRef.current);
+      });
+    });
 
     let lineSelection: ReturnType<typeof extendTerminalSelection> | undefined;
     const focusOutput = (event: MouseEvent) => {
@@ -259,6 +285,15 @@ export function TerminalArea() {
       if (!event.ctrlKey || event.altKey || event.metaKey) return true;
 
       switch (event.key.toLowerCase()) {
+        case '=':
+        case '+':
+        case '-':
+        case '0': {
+          event.preventDefault();
+          const current = term.options.fontSize || DISPLAY_DEFAULTS.terminalFontSize;
+          applyFontSize(event.key === '0' ? DISPLAY_DEFAULTS.terminalFontSize : event.key === '-' ? current - 1 : current + 1);
+          return false;
+        }
         case 'a': {
           event.preventDefault();
           term.selectAll();
@@ -329,6 +364,7 @@ export function TerminalArea() {
       resizeObserver.disconnect();
       clearTimeout(initialFit); clearTimeout(timeoutRef.current);
       clearTimeout(zoomTimeoutRef.current); clearTimeout(copyTimeout.current);
+      if (trimmedFrame.current !== undefined) cancelAnimationFrame(trimmedFrame.current);
       if (xtermRef.current === term) { xtermRef.current = null; fitAddonRef.current = null; }
       term.dispose();
     };
@@ -353,6 +389,7 @@ export function TerminalArea() {
               { label: 'Ctrl+↑ / Ctrl+↓', text: t('terminal_select_lines'), inline: true },
               { text: t('terminal_select_mouse') },
               { text: t('terminal_copy_selection') },
+              { text: t('terminal_zoom_help') },
             ]} />
         </div>
 
@@ -367,19 +404,20 @@ export function TerminalArea() {
             <span>{t('copied')}</span>
           </div>}
 
-          <div 
-            onClick={() => !isSidebarOpen && setSidebarOpen(true)}
+          <StatusPill
+            onOpen={!isSidebarOpen ? () => setSidebarOpen(true) : undefined}
+            openLabel={t('status_open_sidebar')}
             className={`
               flex items-center gap-2 px-2 py-0.5 rounded-full border border-transparent transition-all duration-300
               ${currentStatus.animate ? "bg-emerald-500/10 border-emerald-500/20" : ""}
-              ${!isSidebarOpen ? "cursor-pointer hover:bg-white/10 hover:scale-105 active:scale-95 select-none" : ""}
+              ${!isSidebarOpen ? "cursor-pointer hover:bg-slate-200 dark:hover:bg-white/10 active:scale-95 select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500" : ""}
             `}
           >
-            <span className={`text-[10px] font-bold tracking-wide uppercase transition-colors duration-300 ${currentStatus.color}`}>
+            <span role="status" className={`text-xs font-bold tracking-wide uppercase transition-colors duration-300 ${currentStatus.color}`}>
               {currentStatus.text}
             </span>
             
-            <div className={`${currentStatus.color}`}>
+            <div className={`${currentStatus.color}`} aria-hidden="true">
               <currentStatus.icon size={14} className={currentStatus.animate ? "motion-safe:animate-pulse" : ""} />
             </div>
 
@@ -390,9 +428,14 @@ export function TerminalArea() {
                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-blue-500"></span>
                </span>
             )}
-          </div>
+          </StatusPill>
         </div>
       </div>
+      {trimmedLines > 0 && (
+        <div role="status" className="shrink-0 border-b border-amber-200 bg-amber-50 px-3 py-1 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+          {t('scrollback_trimmed').replace('{limit}', SCROLLBACK_LINES.toLocaleString()).replace('{n}', trimmedLines.toLocaleString())}
+        </div>
+      )}
 
       <div
         className="flex-1 relative p-1 pl-3 cursor-text" 

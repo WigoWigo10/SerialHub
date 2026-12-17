@@ -25,7 +25,13 @@ import { hasUsbVendorId, loadUsbIdCatalog, type UsbIdCatalog } from "../../lib/u
 import { Tooltip } from "../ui/Tooltip";
 import { HelpButton } from "../ui/HelpButton";
 
-const BAUD_RATES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
+const BAUD_RATES = [300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 74880, 115200, 230400, 250000, 460800, 500000, 921600, 1000000, 2000000];
+const BAUD_MIN = 50;
+const BAUD_MAX = 4_000_000;
+const CUSTOM_BAUD = "custom";
+function validBaud(value: number): boolean {
+  return Number.isInteger(value) && value >= BAUD_MIN && value <= BAUD_MAX;
+}
 const REFRESH_FEEDBACK_MS = 650;
 
 function portIcon(type: string) {
@@ -75,7 +81,7 @@ function PortButton({ port, activePort, onConnect, t, disabled, usbCatalog }: {
               {port.port_name}
             </span>
             {isActive && (
-              <span className="text-[10px] text-emerald-700 dark:text-green-400 font-medium">
+              <span className="text-xs text-emerald-700 dark:text-green-400 font-medium">
                 ● {t("connected_status")}
               </span>
             )}
@@ -119,6 +125,8 @@ export function Sidebar() {
 
   const [advancedMode, setAdvancedMode] = useState(false);
   const [showOtherPorts, setShowOtherPorts] = useState(false);
+  const [customBaudOpen, setCustomBaudOpen] = useState(false);
+  const [customBaud, setCustomBaud] = useState("");
 
   const {
     viewMode,
@@ -143,7 +151,7 @@ export function Sidebar() {
       const result = await invoke<SerialPort[]>("list_ports");
       if (mounted.current && version === scanVersion.current) setPorts(result);
     } catch (error) {
-      if (mounted.current && version === scanVersion.current) toast.error(String(error));
+      if (mounted.current && version === scanVersion.current) toast.error(`${t('port_scan_error')} ${error}`);
     } finally {
       if (mounted.current && version === scanVersion.current) setScanning(false);
     }
@@ -177,14 +185,14 @@ export function Sidebar() {
     try {
       await connectionAction(() => open(portName, useSettingsStore.getState().serialParameters),
         value => useSettingsStore.setState({ serialOperationPending: value }));
-    } catch (error) { toast.error(`${t('alert_error_prefix')} ${error}`); }
+    } catch (error) { toast.error(`${t('serial_connect_error').replace('{port}', portName)} ${error}`); }
   };
   const handleDisconnect = async () => {
     try {
       await connectionAction(() => invoke("close_port"), value => {
         useSettingsStore.setState({ serialOperationPending: value, serialDisconnectPending: value });
       });
-    } catch (error) { toast.error(String(error)); }
+    } catch (error) { toast.error(`${t('serial_disconnect_error')} ${error}`); }
   };
   const updateConnection = async (overrides: Partial<typeof parameters>) => {
     try {
@@ -194,14 +202,26 @@ export function Sidebar() {
         if (state.activePort) await open(state.activePort, next);
         useSettingsStore.setState({ serialParameters: next });
       }, value => useSettingsStore.setState({ serialOperationPending: value }));
-    } catch (error) { toast.error(`${t('alert_error_prefix')} ${error}`); }
+    } catch (error) { toast.error(`${t('serial_config_error')} ${error}`); }
   };
-  const handleBaudChange = (event: React.ChangeEvent<HTMLSelectElement>) => { void updateConnection({ baud: Number(event.target.value) }); };
+  const handleBaudChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
+    if (event.target.value === CUSTOM_BAUD) { setCustomBaud(String(selectedBaud)); setCustomBaudOpen(true); return; }
+    setCustomBaudOpen(false);
+    void updateConnection({ baud: Number(event.target.value) });
+  };
+  const customBaudValue = Number(customBaud);
+  const customBaudValid = customBaud.trim() !== "" && validBaud(customBaudValue);
+  const applyCustomBaud = () => {
+    if (!customBaudValid) return;
+    setCustomBaudOpen(false);
+    void updateConnection({ baud: customBaudValue });
+  };
+  const baudOptions = BAUD_RATES.includes(selectedBaud) ? BAUD_RATES : [...BAUD_RATES, selectedBaud].sort((a, b) => a - b);
 
   const inputClass =
     "w-full bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs rounded-md pl-2 pr-2 py-1 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 transition-colors";
   const labelClass =
-    "text-[9px] text-slate-500 dark:text-slate-400 font-bold tracking-wider";
+    "text-xs text-slate-600 dark:text-slate-400 font-bold tracking-wide";
   const showRefreshFeedback = scanning || refreshFeedback;
 
   return (
@@ -251,7 +271,7 @@ export function Sidebar() {
                 { label: t("help_open_port"), text: t("help_change_baud"), tone: "warning" },
               ]} />
             </div>
-            <span className="text-[9px] text-slate-400 font-mono">
+            <span className="text-xs text-slate-500 dark:text-slate-400 font-mono">
               {t("bits_per_sec")}
             </span>
           </div>
@@ -261,20 +281,42 @@ export function Sidebar() {
               <Gauge size={14} />
             </div>
             <select id={`${controlsId}-baud`} disabled={serialOperationPending}
-              value={selectedBaud}
+              value={customBaudOpen ? CUSTOM_BAUD : selectedBaud}
               onChange={handleBaudChange}
               className={`${inputClass} pl-9 pr-8 py-2 font-mono cursor-pointer hover:border-slate-400 dark:hover:border-slate-600 appearance-none`}
             >
-              {BAUD_RATES.map((rate) => (
+              {baudOptions.map((rate) => (
                 <option key={rate} value={rate}>
                   {rate}
                 </option>
               ))}
+              <option value={CUSTOM_BAUD}>{t("baud_custom")}</option>
             </select>
             <div className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none group-focus-within:text-blue-500">
               <ChevronDown size={14} strokeWidth={2.5} />
             </div>
           </div>
+          {customBaudOpen && (
+            <form className="flex items-start gap-2 pt-1" onSubmit={event => { event.preventDefault(); applyCustomBaud(); }}>
+              <div className="flex-1 min-w-0">
+                <label htmlFor={`${controlsId}-baud-custom`} className="sr-only">{t("baud_custom_label")}</label>
+                <input id={`${controlsId}-baud-custom`} type="number" inputMode="numeric" min={BAUD_MIN} max={BAUD_MAX} step={1}
+                  autoFocus value={customBaud} onChange={event => setCustomBaud(event.target.value)}
+                  onKeyDown={event => { if (event.key === "Escape") setCustomBaudOpen(false); }}
+                  aria-invalid={customBaud.trim() !== "" && !customBaudValid}
+                  aria-describedby={`${controlsId}-baud-custom-error`}
+                  placeholder={t("baud_custom_label")}
+                  className={`${inputClass} py-1.5 font-mono`} />
+                {customBaud.trim() !== "" && !customBaudValid && (
+                  <p id={`${controlsId}-baud-custom-error`} className="mt-1 text-xs text-red-600 dark:text-red-400">{t("baud_invalid")}</p>
+                )}
+              </div>
+              <button type="submit" disabled={!customBaudValid || serialOperationPending}
+                className="rounded-md bg-blue-600 px-2 py-1.5 text-xs font-bold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-slate-300 dark:disabled:bg-slate-700">
+                {t("baud_apply")}
+              </button>
+            </form>
+          )}
         </div>
 
         <div
@@ -286,23 +328,29 @@ export function Sidebar() {
           <div className="overflow-hidden">
             <div className="pt-3 mt-3 border-t border-slate-200 dark:border-slate-800/50 space-y-3">
               <div className="space-y-1">
-                <label className={labelClass}>{t("visualization")}</label>
+                <span id={`${controlsId}-visualization`} className={labelClass}>{t("visualization")}</span>
                 <div className="flex flex-col gap-2">
-                  <div className="flex bg-slate-100 dark:bg-slate-950 rounded p-0.5 border border-slate-300 dark:border-slate-700">
+                  <div role="group" aria-labelledby={`${controlsId}-visualization`} className="flex bg-slate-100 dark:bg-slate-950 rounded p-0.5 border border-slate-300 dark:border-slate-700">
                     <button
+                      type="button"
+                      aria-pressed={viewMode === "ASCII"}
                       onClick={() => setViewMode("ASCII")}
-                      className={`flex-1 text-[10px] font-bold py-1 rounded transition-colors ${viewMode === "ASCII" ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"}`}
+                      className={`flex-1 text-xs font-bold py-1 rounded transition-colors ${viewMode === "ASCII" ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm" : "text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"}`}
                     >
                       ASCII
                     </button>
                     <button
+                      type="button"
+                      aria-pressed={viewMode === "HEX"}
                       onClick={() => setViewMode("HEX")}
-                      className={`flex-1 text-[10px] font-bold py-1 rounded transition-colors ${viewMode === "HEX" ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"}`}
+                      className={`flex-1 text-xs font-bold py-1 rounded transition-colors ${viewMode === "HEX" ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm" : "text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"}`}
                     >
                       HEX
                     </button>
                   </div>
                   <button
+                    type="button"
+                    aria-pressed={showTimestamp}
                     onClick={toggleTimestamp}
                     className={`flex items-center justify-center gap-2 py-1.5 rounded border transition-all text-xs font-bold 
                                 ${
@@ -319,8 +367,8 @@ export function Sidebar() {
 
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <label className={labelClass}>{t("data_bits")}</label>
-                  <select disabled={serialOperationPending}
+                  <label htmlFor={`${controlsId}-data`} className={labelClass}>{t("data_bits")}</label>
+                  <select id={`${controlsId}-data`} disabled={serialOperationPending}
                     value={dataBits}
                     onChange={(e) => {
                       const val = Number(e.target.value);
@@ -330,11 +378,13 @@ export function Sidebar() {
                   >
                     <option value="8">8</option>
                     <option value="7">7</option>
+                    <option value="6">6</option>
+                    <option value="5">5</option>
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <label className={labelClass}>{t("stop_bits")}</label>
-                  <select disabled={serialOperationPending}
+                  <label htmlFor={`${controlsId}-stop`} className={labelClass}>{t("stop_bits")}</label>
+                  <select id={`${controlsId}-stop`} disabled={serialOperationPending}
                     value={stopBits}
                     onChange={(e) => {
                       const val = Number(e.target.value);
@@ -348,8 +398,8 @@ export function Sidebar() {
                 </div>
 
                 <div className="space-y-1">
-                  <label className={labelClass}>{t("parity")}</label>
-                  <select disabled={serialOperationPending}
+                  <label htmlFor={`${controlsId}-parity`} className={labelClass}>{t("parity")}</label>
+                  <select id={`${controlsId}-parity`} disabled={serialOperationPending}
                     value={parity}
                     onChange={(e) => {
                       const val = e.target.value;
@@ -364,8 +414,8 @@ export function Sidebar() {
                 </div>
 
                 <div className="space-y-1">
-                  <label className={labelClass}>{t("flow")}</label>
-                  <select disabled={serialOperationPending}
+                  <label htmlFor={`${controlsId}-flow`} className={labelClass}>{t("flow")}</label>
+                  <select id={`${controlsId}-flow`} disabled={serialOperationPending}
                     value={flowControl}
                     onChange={(e) => {
                       const val = e.target.value;
@@ -385,14 +435,14 @@ export function Sidebar() {
 
       <div className="flex-1 overflow-y-auto p-2 space-y-1 scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-800">
         {ports.length === 0 && (
-          <div className="text-center mt-10 text-slate-400 text-xs">
+          <div className="text-center mt-10 text-slate-500 dark:text-slate-400 text-xs">
             {t("no_ports")}
           </div>
         )}
 
         {/* USB Ports */}
         {ports.filter(p => p.port_type === "USB").length > 0 && (
-          <div className="px-2 py-1 mb-2 text-[10px] text-slate-400 dark:text-slate-500 uppercase tracking-widest border-b border-slate-200 dark:border-slate-800/50">
+          <div className="px-2 py-1 mb-2 text-xs text-slate-500 dark:text-slate-400 uppercase tracking-widest border-b border-slate-200 dark:border-slate-800/50">
             {t("devices")}
           </div>
         )}
@@ -415,11 +465,11 @@ export function Sidebar() {
               onClick={() => setShowOtherPorts(v => !v)}
               aria-expanded={showOtherPorts}
               aria-controls={`${controlsId}-other-ports`}
-              className="w-full flex items-center justify-between px-2 py-1 text-[10px] text-slate-400 dark:text-slate-500 uppercase tracking-widest border-b border-slate-200 dark:border-slate-800/50 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
+              className="w-full flex items-center justify-between px-2 py-1 text-xs text-slate-500 dark:text-slate-400 uppercase tracking-widest border-b border-slate-200 dark:border-slate-800/50 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
             >
               <span>{t("other_devices")}</span>
               <div className="flex items-center gap-1">
-                <span className="bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 rounded-full px-1.5 py-0.5 text-[9px] font-bold">
+                <span className="bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 rounded-full px-1.5 py-0.5 text-xs font-bold">
                   {ports.filter(p => p.port_type !== "USB").length}
                 </span>
                 <ChevronDown

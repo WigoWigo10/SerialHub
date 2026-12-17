@@ -4,7 +4,7 @@ import { transitionTheme } from '../lib/themeTransition';
 import type { DashboardRefreshRate } from '../lib/dashboardRefresh';
 import type { SerialConnectionState } from '../lib/serialConnection';
 import type { SerialRecordingState } from '../lib/serialConnection';
-import type { SerialParameters } from '../lib/serialActions';
+import type { SerialParameters, LineEnding } from '../lib/serialActions';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
 
@@ -14,7 +14,16 @@ export const DISPLAY_DEFAULTS = {
   localEcho: false,
   showTimestamp: false,
   dashboardRefreshRate: 'auto' as DashboardRefreshRate,
+  lineEnding: 'CRLF' as LineEnding,
+  sendFormat: 'TXT' as 'TXT' | 'HEX',
+  terminalFontSize: 14,
 };
+
+export const TERMINAL_FONT_MIN = 8;
+export const TERMINAL_FONT_MAX = 32;
+export function clampTerminalFont(size: number): number {
+  return Number.isFinite(size) ? Math.min(TERMINAL_FONT_MAX, Math.max(TERMINAL_FONT_MIN, Math.round(size))) : DISPLAY_DEFAULTS.terminalFontSize;
+}
 
 /**
  * Migra o estado persistido. Versão 0 só tinha `theme`; a preferência
@@ -41,6 +50,12 @@ interface SettingsState {
   language: 'pt-BR' | 'en-US' | 'es';
   dashboardRefreshRate: DashboardRefreshRate;
   setDashboardRefreshRate: (rate: DashboardRefreshRate) => void;
+  lineEnding: LineEnding;
+  setLineEnding: (ending: LineEnding) => void;
+  sendFormat: 'TXT' | 'HEX';
+  setSendFormat: (format: 'TXT' | 'HEX') => void;
+  terminalFontSize: number;
+  setTerminalFontSize: (size: number) => void;
 
   connected: boolean;
   serialRevision: number;
@@ -99,6 +114,12 @@ export const useSettingsStore = create<SettingsState>()(
       language: 'pt-BR',
       dashboardRefreshRate: 'auto',
       setDashboardRefreshRate: (dashboardRefreshRate) => set({ dashboardRefreshRate }),
+      lineEnding: 'CRLF',
+      setLineEnding: (lineEnding) => set({ lineEnding }),
+      sendFormat: 'TXT',
+      setSendFormat: (sendFormat) => set({ sendFormat }),
+      terminalFontSize: 14,
+      setTerminalFontSize: (size) => set({ terminalFontSize: clampTerminalFont(size) }),
 
       connected: false,
       serialRevision: -1,
@@ -193,6 +214,9 @@ export const useSettingsStore = create<SettingsState>()(
         showTimestamp: state.showTimestamp,
         language: state.language,
         dashboardRefreshRate: state.dashboardRefreshRate,
+        lineEnding: state.lineEnding,
+        sendFormat: state.sendFormat,
+        terminalFontSize: state.terminalFontSize,
         isSidebarOpen: state.isSidebarOpen
       }),
     }

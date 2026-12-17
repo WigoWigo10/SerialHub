@@ -20,6 +20,7 @@ import { useDataMonitor } from "./hooks/useDataMonitor";
 import { useSerialConnection } from "./hooks/useSerialConnection";
 import { useSerialRecording } from "./hooks/useSerialRecording";
 import { useMqttSession } from "./hooks/useMqttSession";
+import { useSystemStats } from "./hooks/useSystemStats";
 import { MqttPage } from "./components/pages/MqttPage";
 
 function App() {
@@ -35,6 +36,7 @@ function App() {
   useSerialConnection();
   useSerialRecording();
   useMqttSession();
+  useSystemStats();
 
   const [mqttInitialized, setMqttInitialized] = useState(false);
 

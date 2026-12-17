@@ -211,9 +211,6 @@ pub fn run() {
                         "ram_speed": ram_speed,
                         "npu_name": npu_name,
                         "power": power_status,
-                        "has_battery": power_status.and_then(|status| status.battery_present).unwrap_or(false),
-                        "bat_percent": power_status.and_then(|status| status.percent).unwrap_or(0),
-                        "is_charging": power_status.and_then(|status| status.charging).unwrap_or(false),
                         "net_name": net_adapter_name,
                         "net_interfaces": network_traffic,
                         "bt_detected": bt_detected

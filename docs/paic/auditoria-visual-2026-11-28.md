@@ -464,3 +464,15 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
 **Verificação (Windows 11, local):** `npm run build` ok; `node --test tests/*.test.mjs` 240/240 (novo `tests/activity-bar.test.mjs`; `settings-preferences` ampliado); `git diff --check` ok. Chromium com IPC simulado: indicadores e nomes acessíveis ("Monitor Serial, gravando · COM7", "MQTT / IoT, conectando…", "Spy / Bridge, em execução · COM5 ⇄ COM6"); recolher/mostrar com `aria-expanded`; Ctrl+5/2/6 a partir do terminal focado; Configurações não salva como tela inicial; Spy restaurado após recarregar; Alt+1 da macro com terminal focado envia 1 vez; erros de Serial e MQTT refletidos; tema claro slate-600; janela de 300 px com rolagem e Configurações alcançável.
 
 **Limites:** indicador de Bluetooth LE coberto só por teste unitário (fluxo BLE não simulado no navegador). Atalhos e indicadores sem teste no WebView do Tauri.
+
+## Painel (2026-12-17)
+
+**Problemas:** BOM duplicado em `DashboardPage.tsx`; histórico de CPU zerado e aviso "Aguardando…" a cada retorno ao Painel (o listener vivia na página); página inteira redesenhada a cada leitura de 500 ms; lista de rede sem filtro; rótulo de Bluetooth sugeria estado atual, mas vem de verificação WMI única na abertura; contraste baixo (emerald-500 e slate-400 no tema claro).
+
+**Solução:** última leitura e histórico (`CPU_HISTORY`) em `systemStatsStore`, alimentado por `useSystemStats` em `App` com `listenSafely`; cartões separados que leem apenas seus campos; interfaces com tráfego ordenadas pela taxa e ociosas recolhidas em "Sem tráfego (n)" (`aria-expanded`); Bluetooth "Presente/Não encontrado" com dica visível e `title`; emerald-700/slate-600 no tema claro; BOM único e CRLF restaurados.
+
+**Mudança de contrato:** o evento `system-stats` deixou de enviar os campos legados `has_battery`, `bat_percent` e `is_charging` (sem consumidores; energia segue em `power`).
+
+**Verificação:** `node --test tests/*.test.mjs` 244/244 (novo `tests/system-stats.test.mjs`); `npm run build` ok; `cargo check --locked` e `cargo test --locked` (src-tauri) ok, 69 passados e 3 ignorados; `git diff --check` sem erros. Chromium com IPC simulado: leituras recebidas fora do Painel aparecem ao abri-lo sem aviso de espera; histórico preservado após sair e voltar (6 pontos); 8 interfaces ociosas recolhidas e expansíveis; tema claro CPU rgb(4,120,87) e texto secundário rgb(71,85,105).
+
+**Limites:** sem teste no WebView do Tauri nem com dados reais de WMI/rede. A frequência da CPU exibida (item 7 da revisão) ainda precisa ser medida no aplicativo real.

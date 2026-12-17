@@ -128,3 +128,18 @@ test('terminal font size is clamped and monitor send preferences are persisted',
   assert.equal(persisted.sendFormat, 'HEX');
   assert.equal(persisted.terminalFontSize, 14);
 });
+
+test('last screen is persisted except Settings and restored only from known values', async () => {
+  environment(true);
+  store.getState().setActivityMode('MQTT');
+  assert.equal(store.persist.getOptions().partialize(store.getState()).activityMode, 'MQTT');
+  store.getState().setActivityMode('SETTINGS');
+  assert.equal(store.persist.getOptions().partialize(store.getState()).activityMode, 'SERIAL');
+  const merge = store.persist.getOptions().merge;
+  assert.equal(merge({ activityMode: 'SPY' }, store.getState()).activityMode, 'SPY');
+  assert.equal(merge({ activityMode: 'monitor' }, store.getState()).activityMode, 'SERIAL');
+  assert.equal(merge({ activityMode: { evil: true } }, store.getState()).activityMode, 'SERIAL');
+  assert.equal(merge(undefined, store.getState()).activityMode, 'SERIAL');
+  assert.equal(merge({ language: 'es' }, store.getState()).language, 'es', 'other persisted fields are preserved');
+  store.getState().setActivityMode('SERIAL');
+});

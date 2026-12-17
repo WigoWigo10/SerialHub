@@ -448,3 +448,19 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
 **Verificação (Windows 11, local):** `npm run build` ok; `node --test tests/*.test.mjs` 234/234 (novo `tests/status-bar.test.mjs`); `git diff --check` ok. Chromium 800×600 com IPC simulado: conectado com gravação e MQTT; erro da Serial e falha TLS do MQTT exibidos; MQTT conectando e oculto após cancelar; todo texto da barra em 12 px; cores no tema claro slate-600/emerald-700/red-700; versão "v1.3.0"; sem rolagem horizontal.
 
 **Limites:** estados de Bluetooth LE e Spy / Bridge não entram na barra nesta etapa. Sem teste em WebView/hardware.
+
+## Barra de atividades lateral (2026-12-17)
+
+**Problemas:** clicar de novo na tela ativa (Monitor Serial, Bluetooth LE, Spy / Bridge) recolhia a barra lateral sem indicação nem `aria-expanded`; nenhum sinal do que rodava em outras telas; ícone de Configurações e botão de reabrir com contraste ~2,5:1 no tema claro; contêiner `div` em vez de `nav`; botão de reabrir só com `title`; "MQTT / IoT" fixo; modo legado `'monitor'` sem uso; `icon: any`; lista de exclusões duplicada no App; sem rolagem em janelas baixas; tela não lembrada ao reabrir; sem atalhos. Durante os testes: os atalhos globais (Ctrl+1..6 e Alt+1..9 das macros) não funcionavam com o foco no terminal, porque o xterm consome a tecla antes da fase de bolha.
+
+**Solução:**
+- `src/lib/activityIndicators.ts`: ordem das telas, telas com barra lateral, `restorableActivity`, `shortcutActivity` e indicadores de Serial, MQTT, Bluetooth LE e Bridge.
+- `src/stores/activityStatusStore.ts` (não persistido): Bluetooth LE e Spy / Bridge publicam um resumo do estado local; o Bridge consulta `bridge_status` uma vez na montagem para refletir um Bridge já em execução.
+- ActivityBar como `<nav>`, ponto de estado por tela (verde conectado/em execução, âmbar conectando, vermelho erro, vermelho pulsando gravando) refletido no nome acessível; tooltip com atalho, estado e dica de recolher/mostrar; `aria-expanded` e `aria-keyshortcuts`; ícones slate-600/slate-400; `overflow-y-auto`.
+- Atalhos Ctrl+1..6 (ignorados com diálogo aberto); listeners de Ctrl e Alt em fase de captura.
+- Última tela salva (`activityMode`, exceto Configurações) e validada ao carregar (`restorableMode` no `merge`, preservando os demais campos).
+- App: modo `'monitor'` removido, `showSidebar` derivado de uma regra só; botão de reabrir com `type`, `aria-label`, `aria-expanded` e contraste adequado.
+
+**Verificação (Windows 11, local):** `npm run build` ok; `node --test tests/*.test.mjs` 240/240 (novo `tests/activity-bar.test.mjs`; `settings-preferences` ampliado); `git diff --check` ok. Chromium com IPC simulado: indicadores e nomes acessíveis ("Monitor Serial, gravando · COM7", "MQTT / IoT, conectando…", "Spy / Bridge, em execução · COM5 ⇄ COM6"); recolher/mostrar com `aria-expanded`; Ctrl+5/2/6 a partir do terminal focado; Configurações não salva como tela inicial; Spy restaurado após recarregar; Alt+1 da macro com terminal focado envia 1 vez; erros de Serial e MQTT refletidos; tema claro slate-600; janela de 300 px com rolagem e Configurações alcançável.
+
+**Limites:** indicador de Bluetooth LE coberto só por teste unitário (fluxo BLE não simulado no navegador). Atalhos e indicadores sem teste no WebView do Tauri.

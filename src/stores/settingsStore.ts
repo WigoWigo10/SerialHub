@@ -38,7 +38,13 @@ export function migrateSettings(persisted: unknown, version: number): Record<str
   return state;
 }
 
-export type ActivityMode = 'SERIAL' | 'SETTINGS' | 'DASHBOARD' | 'monitor' | 'BLUETOOTH' | 'SPY' | 'MQTT';
+export type ActivityMode = 'SERIAL' | 'SETTINGS' | 'DASHBOARD' | 'BLUETOOTH' | 'SPY' | 'MQTT';
+const RESTORABLE_MODES: readonly ActivityMode[] = ['SERIAL', 'DASHBOARD', 'BLUETOOTH', 'SPY', 'MQTT'];
+
+/** Tela salva para a próxima abertura; Configurações e valores desconhecidos voltam ao Monitor Serial. */
+export function restorableMode(value: unknown): ActivityMode {
+  return typeof value === 'string' && (RESTORABLE_MODES as readonly string[]).includes(value) ? value as ActivityMode : 'SERIAL';
+}
 
 interface SettingsState {
   /** Tema aplicado (resolvido). */
@@ -229,8 +235,14 @@ export const useSettingsStore = create<SettingsState>()(
         terminalFontSize: state.terminalFontSize,
         macros: state.macros,
         macrosOpen: state.macrosOpen,
-        isSidebarOpen: state.isSidebarOpen
+        isSidebarOpen: state.isSidebarOpen,
+        activityMode: restorableMode(state.activityMode),
       }),
+      // Dado persistido é externo: a tela salva é validada antes de ser usada.
+      merge: (persisted, current) => {
+        const saved = (persisted && typeof persisted === 'object' ? persisted : {}) as Partial<SettingsState>;
+        return { ...current, ...saved, activityMode: restorableMode(saved.activityMode) };
+      },
     }
   )
 );

@@ -46,16 +46,11 @@ function App() {
 
   useLayoutEffect(startThemeSync, []);
 
-  const isSerialMode = activityMode === "SERIAL" || activityMode === "monitor";
+  const isSerialMode = activityMode === "SERIAL";
   const isSettingsMode = activityMode === "SETTINGS";
 
-  const showSidebar =
-    isSidebarOpen &&
-    activityMode !== "SETTINGS" &&
-    activityMode !== "DASHBOARD" &&
-    activityMode !== "BLUETOOTH" &&
-    activityMode !== "SPY" &&
-    activityMode !== "MQTT";
+  // Bluetooth LE e Spy / Bridge desenham a própria lista lateral; aqui só a do Monitor Serial.
+  const showSidebar = isSidebarOpen && isSerialMode;
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white font-sans selection:bg-blue-500/30 transition-colors duration-300">
@@ -115,18 +110,22 @@ function App() {
       {/* Botão de Expandir Sidebar ("Gutter Handle") */}
       {!isSidebarOpen && !isSettingsMode && activityMode !== "DASHBOARD" && activityMode !== "MQTT" && (
         <button
+          type="button"
           onClick={() => setSidebarOpen(true)}
+          aria-label={t('expand_menu')}
+          aria-expanded={false}
           className="absolute left-12 top-1/2 -translate-y-1/2 z-20 
                       flex items-center justify-center
                       w-4 h-12 rounded-r-xl
                       bg-white dark:bg-slate-900 
                       border-y border-r border-slate-200 dark:border-slate-800
-                      text-slate-400 hover:text-blue-500 hover:w-6 hover:pl-1
+                      text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:w-6 hover:pl-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500
                       shadow-[4px_0_12px_-4px_rgba(0,0,0,0.1)]
                       transition-all duration-300 ease-out cursor-pointer group"
           title={t('expand_menu')}
         >
           <ChevronRight 
+            aria-hidden="true"
             size={16} 
             className="group-hover:scale-110 transition-transform duration-200 opacity-70 group-hover:opacity-100" 
           />

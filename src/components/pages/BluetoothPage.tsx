@@ -7,6 +7,8 @@ import { toHex } from "../../lib/formatters";
 import { appendRetained, bytesToText, errorDetail, gattName, nextFailureStreak } from "../../lib/bleFormat";
 import { HelpButton } from "../ui/HelpButton";
 import { CollapsibleSidebar } from "../layout/CollapsibleSidebar";
+import { useActivityStatusStore } from "../../stores/activityStatusStore";
+import { bluetoothIndicator } from "../../lib/activityIndicators";
 
 interface Device {
   id: number;
@@ -391,6 +393,13 @@ export function BluetoothPage({ showDevices }: { showDevices: boolean }) {
   const errorText = known
     ? t(errorLabels[error as keyof typeof errorLabels])
     : detail ? `${t("ble_platform")} ${t("ble_error_detail")}: ${detail}` : t("ble_platform");
+  // Resumo para a barra de atividades (o estado desta tela é local).
+  const deviceLabel = connection ? connection.device.name ?? connection.device.address ?? `#${connection.device.id}` : null;
+  const shownError = error !== undefined ? errorText : null;
+  useEffect(() => {
+    useActivityStatusStore.getState().setIndicator("bluetooth", bluetoothIndicator({ device: deviceLabel, error: shownError }));
+  }, [deviceLabel, shownError]);
+  useEffect(() => () => useActivityStatusStore.getState().setIndicator("bluetooth", null), []);
   const groups = [
     { label: "ble_detected_devices", devices: discovery?.result.devices.filter(device => device.present) },
     { label: "ble_saved_devices", devices: discovery?.result.devices.filter(device => !device.present) },

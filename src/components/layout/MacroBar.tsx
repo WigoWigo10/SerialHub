@@ -99,8 +99,9 @@ export function MacroBar() {
       event.preventDefault();
       if (canSend && !useSettingsStore.getState().sendOperationPending) void triggerRef.current(macro);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // Captura: o terminal (xterm) consome teclas com foco nele antes da fase de bolha.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [activityMode, macros, canSend]);
 
   const save = (macro: SerialMacro) => {

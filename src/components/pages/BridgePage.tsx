@@ -11,6 +11,8 @@ import { startBlocker } from "../../lib/serialTraffic";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { CollapsibleSidebar } from "../layout/CollapsibleSidebar";
 import { SpyTraffic } from "./SpyTraffic";
+import { useActivityStatusStore } from "../../stores/activityStatusStore";
+import { bridgeIndicator } from "../../lib/activityIndicators";
 
 type Mode = "bridge" | "spy";
 
@@ -127,6 +129,16 @@ export function BridgePage({ visible, showPorts }: { visible: boolean; showPorts
     if (visible) void refresh();
   }, [visible]);
 
+  // Uma consulta na montagem, mesmo oculta: um Bridge que já roda no backend
+  // aparece na barra de atividades e o polling abaixo assume a partir daí.
+  useEffect(() => {
+    let current = true;
+    invoke<BridgeSnapshot>("bridge_status")
+      .then(state => { if (current) setSnapshot(previous => previous ?? state); })
+      .catch(() => { /* o polling visível informa falhas de status */ });
+    return () => { current = false; };
+  }, []);
+
   useEffect(() => {
     if (working || (!visible && !running)) return;
     let current = true;
@@ -201,6 +213,14 @@ export function BridgePage({ visible, showPorts }: { visible: boolean; showPorts
   const errorLabel = error === undefined ? undefined
     : Object.prototype.hasOwnProperty.call(errors, error) ? t(errors[error as keyof typeof errors])
     : `${t("bridge_error_generic")} ${t("bridge_error_detail")}: ${error}`;
+  // Resumo para a barra de atividades (o estado desta tela é local).
+  const faultText = current?.fault ? `${current.fault.side}: ${current.fault.message}` : errorLabel ?? null;
+  const bridgePorts = running && current ? `${current.port_a} ⇄ ${current.port_b}` : null;
+  const bridgeRecording = Boolean(running && current?.recording?.active);
+  useEffect(() => {
+    useActivityStatusStore.getState().setIndicator("bridge", bridgeIndicator({ running, ports: bridgePorts, fault: faultText, recording: bridgeRecording }));
+  }, [running, bridgePorts, faultText, bridgeRecording]);
+  useEffect(() => () => useActivityStatusStore.getState().setIndicator("bridge", null), []);
   const disabled = running || Boolean(working);
   const portSummary = (value: PortSettings) => value.portName ? `${value.portName} · ${value.baudRate || "?"}` : "—";
   const modeTitle = (value: Mode): LanguageKey => value === "spy" ? "spy_title" : "bridge_title";

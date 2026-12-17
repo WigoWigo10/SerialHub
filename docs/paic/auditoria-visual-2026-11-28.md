@@ -438,3 +438,13 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
 **Correções desses testes:** macros persistidas inválidas eram descartadas sem aviso; agora a faixa informa "{n} macro(s) salva(s) inválida(s) ignorada(s)". Durante um envio manual as macros ficavam clicáveis e geravam toast "outro envio em andamento"; agora ficam desabilitadas (o botão Parar de uma repetição continua ativo).
 
 **Limites:** sem teste com hardware; o eco do terminal mostra os bytes enviados, mas não o nome da macro.
+
+## Barra de status inferior (2026-12-17)
+
+**Problemas:** o motivo de falha da Serial enviado pelo backend (`serialError`) nunca era exibido; a barra só falava da Serial, inclusive na tela MQTT; texto de 10 px com contraste abaixo de 4,5:1 (slate-400/500/600); sem `role="status"`; "Conectado a (COM7)" com parênteses e sem parâmetros; ícone Wi-Fi para Serial; "REC" fixo; sistema operacional via `userAgent` ocupando espaço; versão vazia se `getVersion` devolvesse valor vazio. À parte: `src/stores/macroStore.ts` (chave `serialhub-macros`) e a vista `'MACROS'` do `uiStore` existiam desde o commit inicial sem nenhum consumidor.
+
+**Solução:** lógica pura em `src/lib/statusBar.ts` (`serialFrame`, `describeSerial`, `describeMqtt`). A barra (`<footer>`) mostra "Conectado a COM7 · 115200 8N1" (RTS/CTS quando houver), "Serial desconectada: <motivo>" em vermelho quando o backend informa erro, o estado do MQTT só quando há sessão ou falha (conectando, conectado, desconectando, falhou, sem resposta) e "GRAV" com o caminho do arquivo no tooltip e para leitores de tela. Texto 12 px, cores com contraste ≥ 4,5:1 nos dois temas, `role="status"`, ícones Plug/Unplug/alerta. Sistema operacional removido. `macroStore.ts` removido e `'MACROS'` retirado do `uiStore`.
+
+**Verificação (Windows 11, local):** `npm run build` ok; `node --test tests/*.test.mjs` 234/234 (novo `tests/status-bar.test.mjs`); `git diff --check` ok. Chromium 800×600 com IPC simulado: conectado com gravação e MQTT; erro da Serial e falha TLS do MQTT exibidos; MQTT conectando e oculto após cancelar; todo texto da barra em 12 px; cores no tema claro slate-600/emerald-700/red-700; versão "v1.3.0"; sem rolagem horizontal.
+
+**Limites:** estados de Bluetooth LE e Spy / Bridge não entram na barra nesta etapa. Sem teste em WebView/hardware.

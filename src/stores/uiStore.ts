@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-type SidebarView = 'CONNECTIONS' | 'MACROS' | 'SETTINGS';
+type SidebarView = 'CONNECTIONS' | 'SETTINGS';
 
 interface UiState {
   activeView: SidebarView;

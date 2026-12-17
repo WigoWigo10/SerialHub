@@ -422,3 +422,19 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
 **Verificação (Windows 11, local):** `cargo check --locked` e `cargo test --locked --manifest-path src-tauri/Cargo.toml` (69 passaram, 3 ignorados); `npm run build` ok; `node --test tests/*.test.mjs` 226/226 (novo `tests/serial-monitor.test.mjs`; `settings-preferences` ampliado; stub do teste de paleta do terminal ganhou `onLineFeed`/`clampTerminalFont`); `git diff --check` ok. Chromium 800×600 com IPC simulado (sem porta real): HEX `0x0A FF 00` + CRLF → `write_serial_bytes [10,255,0,13,10]`; HEX inválido bloqueia Enviar; JSON colado preserva `12345678901234567890` e `1.0`; DTR por teclado → `set_control_pin`; zoom 16 → 14 persistido; aviso de scrollback aparece e some ao limpar; sem rolagem horizontal.
 
 **Limites:** a contagem de linhas removidas é mínima (linhas com quebra automática não são contadas separadamente). Não houve teste com hardware nem alteração real de DTR/RTS.
+
+## Monitor Serial: macros (2026-12-17)
+
+**Entrega:** faixa "Macros" entre o terminal e a barra de comandos, recolhida por padrão (estado salvo). Macros globais (não dependem da porta), até 9, com atalhos Alt+1…Alt+9 ativos só com o Monitor Serial visível e sem diálogo aberto.
+- Modelo e regras em `src/lib/serialMacros.ts`: nome (≤ 32), conteúdo (≤ 4096), TXT ou HEX (mesmo `parseHexBytes` do envio manual), fim de linha e repetição opcional **sempre limitada** (100 ms–1 h; 1–1000 envios).
+- Envio pelo mesmo caminho do botão Enviar (`write_serial` / `write_serial_bytes`, sessão esperada e bytes aceitos conferidos, sem reenvio). A repetição espera cada envio, para no primeiro erro (toast com "n/total"), no botão Parar, ao desconectar ou trocar de sessão.
+- Persistência: `macros` e `macrosOpen` no settingsStore; ao ler, `sanitizeMacros` descarta entradas malformadas, inválidas, duplicadas e excedentes. "Restaurar padrões de exibição" não apaga macros.
+- JSON em macro TXT: enviado literalmente; colar JSON com várias linhas aplica só a remoção de quebras/indentação.
+- Ajuste: com a barra lateral aberta (~500 px), o campo de comando ficava espremido; o grupo de envio agora quebra linha e o campo tem largura mínima.
+
+**Verificação:** `npm run build` ok; `node --test tests/*.test.mjs` 231/231 (novo `tests/serial-macros.test.mjs`); `git diff --check` ok. Chromium 800×600 com IPC simulado: faixa inicia recolhida; JSON colado preservou `12345678901234567890` e `1.0` e foi enviado com CRLF via `write_serial`; intervalo 50 ms bloqueou Salvar; macro HEX com repetição 3× / 150 ms via Alt+2 gerou exatamente 3 `write_serial_bytes [85,170,1,0]`; macros persistiram após recarregar.
+
+**Fluxos adicionais verificados (Chromium, IPC simulado):** editar e salvar; Esc cancela sem salvar; nova macro vazia com Salvar desabilitado; excluir; nome com HTML exibido como texto; "Nova macro" desabilitado com 9 macros; Parar com a faixa aberta e recolhida (nenhum envio após parar); desconexão no meio da repetição interrompe e desabilita os botões; Alt+1 desconectado, em outra tela ou com diálogo aberto não envia; aceitação parcial interrompe na 3ª tentativa com toast "2/50"; foco preso no modal; tema claro legível.
+**Correções desses testes:** macros persistidas inválidas eram descartadas sem aviso; agora a faixa informa "{n} macro(s) salva(s) inválida(s) ignorada(s)". Durante um envio manual as macros ficavam clicáveis e geravam toast "outro envio em andamento"; agora ficam desabilitadas (o botão Parar de uma repetição continua ativo).
+
+**Limites:** sem teste com hardware; o eco do terminal mostra os bytes enviados, mas não o nome da macro.

@@ -7,6 +7,7 @@ import { BridgePage } from "./components/pages/BridgePage";
 import { BluetoothPage } from "./components/pages/BluetoothPage";
 import { TerminalArea } from "./components/layout/TerminalArea";
 import { CommandBar } from "./components/layout/CommandBar";
+import { MacroBar } from "./components/layout/MacroBar";
 import { ActivityBar } from "./components/layout/ActivityBar";
 import { StatusBar } from "./components/layout/StatusBar";
 import { SettingsPage } from "./components/pages/SettingsPage";
@@ -86,6 +87,7 @@ function App() {
                 style={{ minWidth: "300px" }}
               >
                 <TerminalArea />
+                <MacroBar />
                 <CommandBar />
               </div>
 

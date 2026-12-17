@@ -226,7 +226,7 @@ export function CommandBar() {
         </Tooltip>
       </div>
 
-      <div className="flex-1 min-w-[16rem] flex items-center gap-2">
+      <div className="flex-1 min-w-[16rem] flex flex-wrap items-center gap-2">
         <div role="group" aria-label={t("send_format_label")} title={t("send_format_label")}
           className="flex shrink-0 bg-slate-100 dark:bg-slate-950 rounded-md p-0.5 border border-slate-300 dark:border-slate-700">
           {(["TXT", "HEX"] as const).map(format => (
@@ -236,7 +236,7 @@ export function CommandBar() {
             </button>
           ))}
         </div>
-        <div className="flex-1 min-w-0 relative">
+        <div className="flex-1 min-w-[10rem] relative">
           <input
             ref={inputRef}
             type="text"

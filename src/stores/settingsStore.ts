@@ -5,6 +5,7 @@ import type { DashboardRefreshRate } from '../lib/dashboardRefresh';
 import type { SerialConnectionState } from '../lib/serialConnection';
 import type { SerialRecordingState } from '../lib/serialConnection';
 import type { SerialParameters, LineEnding } from '../lib/serialActions';
+import type { SerialMacro } from '../lib/serialMacros';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
 
@@ -56,6 +57,11 @@ interface SettingsState {
   setSendFormat: (format: 'TXT' | 'HEX') => void;
   terminalFontSize: number;
   setTerminalFontSize: (size: number) => void;
+  /** Macros globais do Monitor Serial (dado persistido: validar ao ler). */
+  macros: SerialMacro[];
+  setMacros: (macros: SerialMacro[]) => void;
+  macrosOpen: boolean;
+  setMacrosOpen: (open: boolean) => void;
 
   connected: boolean;
   serialRevision: number;
@@ -120,6 +126,10 @@ export const useSettingsStore = create<SettingsState>()(
       setSendFormat: (sendFormat) => set({ sendFormat }),
       terminalFontSize: 14,
       setTerminalFontSize: (size) => set({ terminalFontSize: clampTerminalFont(size) }),
+      macros: [],
+      setMacros: (macros) => set({ macros }),
+      macrosOpen: false,
+      setMacrosOpen: (macrosOpen) => set({ macrosOpen }),
 
       connected: false,
       serialRevision: -1,
@@ -217,6 +227,8 @@ export const useSettingsStore = create<SettingsState>()(
         lineEnding: state.lineEnding,
         sendFormat: state.sendFormat,
         terminalFontSize: state.terminalFontSize,
+        macros: state.macros,
+        macrosOpen: state.macrosOpen,
         isSidebarOpen: state.isSidebarOpen
       }),
     }

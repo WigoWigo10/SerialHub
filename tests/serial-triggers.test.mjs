@@ -8,7 +8,7 @@ import ts from 'typescript';
 const directory = await mkdtemp(join(process.cwd(), 'node_modules', '.serial-triggers-'));
 after(() => rm(directory, { recursive: true, force: true }));
 const rewrite = code => code
-  .replace(/(["'])\.\/(terminalSearch|serialActions|serialMacros)\1/g, '"./$2.mjs"')
+  .replace(/(["'])\.\/(terminalSearch|serialActions|serialMacros|checksum)\1/g, '"./$2.mjs"')
   .replace(/(["'])\.\.\/stores\/settingsStore\1/g, '"./settingsStore.mjs"')
   .replace(/(["'])\.\.\/lib\/themeTransition\1/g, '"./themeTransition.mjs"')
   .replace(/(["'])@tauri-apps\/api\/core\1/g, '"./tauriCore.mjs"');
@@ -19,6 +19,7 @@ for (const [source, name] of [
   ['src/lib/serialActions.ts', 'serialActions.mjs'],
   ['src/lib/serialMacros.ts', 'serialMacros.mjs'],
   ['src/lib/macroSend.ts', 'macroSend.mjs'],
+  ['src/lib/checksum.ts', 'checksum.mjs'],
   ['src/stores/settingsStore.ts', 'settingsStore.mjs'],
   ['src/lib/themeTransition.ts', 'themeTransition.mjs'],
 ]) {

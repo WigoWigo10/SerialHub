@@ -7,6 +7,7 @@ import type { SerialParameters, LineEnding } from '../lib/serialActions';
 import type { SerialMacro } from '../lib/serialMacros';
 import type { HighlightRule } from '../lib/terminalHighlight';
 import type { TriggerFire, TriggerRule } from '../lib/serialTriggers';
+import type { ChecksumChoice } from '../lib/checksum';
 
 /** Aceita só um estado de reconexão bem formado vindo do backend. */
 export function reconnectState(value: unknown): SerialReconnectState | null {
@@ -88,6 +89,9 @@ interface SettingsState {
   highlightRules: HighlightRule[];
   setHighlightRules: (rules: HighlightRule[]) => void;
   /** Gatilhos; validados na leitura (`sanitizeTriggerRules`). */
+  /** Checksum do envio em HEX; null = nenhum. Validado na leitura (`readChecksumChoice`). */
+  sendChecksum: ChecksumChoice | null;
+  setSendChecksum: (choice: ChecksumChoice | null) => void;
   triggers: TriggerRule[];
   setTriggers: (rules: TriggerRule[]) => void;
   /** Interruptor geral, lembrado entre sessões do app. */
@@ -176,6 +180,8 @@ export const useSettingsStore = create<SettingsState>()(
       setMacros: (macros) => set({ macros }),
       highlightRules: [],
       setHighlightRules: (highlightRules) => set({ highlightRules }),
+      sendChecksum: null,
+      setSendChecksum: (sendChecksum) => set({ sendChecksum }),
       triggers: [],
       setTriggers: (triggers) => set({ triggers }),
       triggersEnabled: true,
@@ -294,6 +300,7 @@ export const useSettingsStore = create<SettingsState>()(
         macros: state.macros,
         highlightRules: state.highlightRules,
         triggers: state.triggers,
+        sendChecksum: state.sendChecksum,
         triggersEnabled: state.triggersEnabled,
         autoReconnect: state.autoReconnect,
         macrosOpen: state.macrosOpen,

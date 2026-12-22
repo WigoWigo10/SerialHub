@@ -1,4 +1,5 @@
 import { parseHexBytes, lineEndingBytes, prepareSerialText, type LineEnding } from './serialActions';
+import { readChecksumChoice, withChecksum, type ChecksumChoice } from './checksum';
 
 export const MACRO_LIMIT = 9;
 export const MACRO_NAME_MAX = 32;
@@ -15,10 +16,12 @@ export interface SerialMacro {
   lineEnding: LineEnding;
   /** Repetição opcional; sempre com limite de envios. */
   repeat: { intervalMs: number; count: number } | null;
+  /** Checksum acrescentado aos bytes HEX, antes do fim de linha. Ausente em macros antigas. */
+  checksum?: ChecksumChoice | null;
 }
 
 export type MacroPayload = { kind: 'text'; content: string } | { kind: 'bytes'; bytes: Uint8Array };
-export type MacroError = 'name' | 'content' | 'hex' | 'interval' | 'count';
+export type MacroError = 'name' | 'content' | 'hex' | 'checksum' | 'interval' | 'count';
 
 /** Valida uma macro e devolve o primeiro problema, ou null. */
 export function validateMacro(macro: SerialMacro): MacroError | null {
@@ -26,6 +29,7 @@ export function validateMacro(macro: SerialMacro): MacroError | null {
   if (!name || name.length > MACRO_NAME_MAX) return 'name';
   if (!macro.content || macro.content.length > MACRO_CONTENT_MAX) return 'content';
   if (macro.format === 'HEX' && !parseHexBytes(macro.content).ok) return 'hex';
+  if (macro.checksum && macro.format !== 'HEX') return 'checksum';
   if (macro.repeat) {
     const { intervalMs, count } = macro.repeat;
     if (!Number.isInteger(intervalMs) || intervalMs < REPEAT_INTERVAL_MIN_MS || intervalMs > REPEAT_INTERVAL_MAX_MS) return 'interval';
@@ -40,7 +44,7 @@ export function macroPayload(macro: SerialMacro): MacroPayload | null {
   if (macro.format === 'TXT') return { kind: 'text', content: prepareSerialText(macro.content, macro.lineEnding) };
   const parsed = parseHexBytes(macro.content);
   if (!parsed.ok) return null;
-  return { kind: 'bytes', bytes: new Uint8Array([...parsed.bytes, ...lineEndingBytes(macro.lineEnding)]) };
+  return { kind: 'bytes', bytes: new Uint8Array([...withChecksum(parsed.bytes, macro.checksum ?? null), ...lineEndingBytes(macro.lineEnding)]) };
 }
 
 /** Bytes que a macro envia por disparo (UTF-8 para TXT). */
@@ -62,6 +66,8 @@ export function sanitizeMacros(value: unknown): SerialMacro[] {
     if (!item || typeof item !== 'object') continue;
     const raw = item as Record<string, unknown>;
     const repeat = raw.repeat && typeof raw.repeat === 'object' ? raw.repeat as Record<string, unknown> : null;
+    const checksum = readChecksumChoice(raw.checksum);
+    if (checksum === undefined) continue;
     const macro: SerialMacro = {
       id: typeof raw.id === 'string' && raw.id ? raw.id : '',
       name: typeof raw.name === 'string' ? raw.name : '',
@@ -69,6 +75,7 @@ export function sanitizeMacros(value: unknown): SerialMacro[] {
       content: typeof raw.content === 'string' ? raw.content : '',
       lineEnding: raw.lineEnding === 'NONE' || raw.lineEnding === 'LF' || raw.lineEnding === 'CRLF' ? raw.lineEnding : ('' as LineEnding),
       repeat: repeat ? { intervalMs: Number(repeat.intervalMs), count: Number(repeat.count) } : null,
+      ...(checksum ? { checksum } : {}),
     };
     if (!macro.id || ids.has(macro.id) || !macro.format || !macro.lineEnding || validateMacro(macro)) continue;
     ids.add(macro.id);

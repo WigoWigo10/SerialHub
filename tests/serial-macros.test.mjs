@@ -7,10 +7,11 @@ import ts from 'typescript';
 
 const directory = await mkdtemp(join(process.cwd(), 'node_modules', '.serial-macros-test-'));
 after(() => rm(directory, { recursive: true, force: true }));
-for (const [source, name] of [['src/lib/serialActions.ts', 'serialActions.mjs'], ['src/lib/serialMacros.ts', 'serialMacros.mjs']]) {
+for (const [source, name] of [['src/lib/serialActions.ts', 'serialActions.mjs'], ['src/lib/serialMacros.ts', 'serialMacros.mjs'], ['src/lib/checksum.ts', 'checksum.mjs']]) {
   const input = await readFile(new URL(`../${source}`, import.meta.url), 'utf8');
   const code = ts.transpileModule(input, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText
-    .replace("'./serialActions'", "'./serialActions.mjs'");
+    .replace("'./serialActions'", "'./serialActions.mjs'")
+    .replace("'./checksum'", "'./checksum.mjs'");
   await writeFile(join(directory, name), code);
 }
 const { validateMacro, macroPayload, macroByteCount, sanitizeMacros, runMacro, MACRO_LIMIT } = await import(pathToFileURL(join(directory, 'serialMacros.mjs')).href);
@@ -65,4 +66,19 @@ test('repetition stops on cancel and on the first failed send', async () => {
     send: async () => { if (++attempts === 3) throw new Error('2/4 bytes aceitos'); }, cancelled: () => false, wait: async () => {},
   }), /2\/4 bytes/);
   assert.equal(attempts, 3);
+});
+
+test('HEX macros can append a checksum before the line ending; old macros stay valid', () => {
+  const modbus = macroPayload(macro({ format: 'HEX', content: '01 03 00 00 00 0A', lineEnding: 'NONE', checksum: { algorithm: 'crc16-modbus', swap: false } }));
+  assert.deepEqual(Array.from(modbus.bytes), [0x01, 0x03, 0x00, 0x00, 0x00, 0x0a, 0xc5, 0xcd]);
+  const swapped = macroPayload(macro({ format: 'HEX', content: '01 03 00 00 00 0A', lineEnding: 'CRLF', checksum: { algorithm: 'crc16-modbus', swap: true } }));
+  assert.deepEqual(Array.from(swapped.bytes).slice(-4), [0xcd, 0xc5, 0x0d, 0x0a]);
+  assert.equal(validateMacro(macro({ checksum: { algorithm: 'sum8', swap: false } })), 'checksum', 'TXT never carries a checksum');
+  const old = { id: 'old', name: 'Old', format: 'HEX', content: '01', lineEnding: 'NONE', repeat: null };
+  const kept = sanitizeMacros([old, { ...old, id: 'crc', checksum: { algorithm: 'crc32', swap: false } },
+    { ...old, id: 'bad', checksum: { algorithm: 'md5', swap: false } }, { ...old, id: 'none', checksum: null }]);
+  assert.deepEqual(kept.map(item => item.id), ['old', 'crc', 'none']);
+  assert.equal('checksum' in kept[0], false);
+  assert.deepEqual(kept[1].checksum, { algorithm: 'crc32', swap: false });
+  assert.equal(macroByteCount(kept[1]), 5);
 });

@@ -19,6 +19,8 @@ import {
   lineEndingBytes, flattenPastedJson, type LineEnding,
 } from "../../lib/serialActions";
 import { listenSafely } from "../../lib/serialPresentation";
+import { checksumBytes, formatHex, readChecksumChoice, withChecksum } from "../../lib/checksum";
+import { ChecksumPicker } from "../ui/ChecksumPicker";
 
 export function CommandBar() {
   const [text, setText] = useState("");
@@ -42,6 +44,10 @@ export function CommandBar() {
       setSendFormat: state.setSendFormat,
     })),
   );
+  const storedChecksum = useSettingsStore(state => state.sendChecksum);
+  const setSendChecksum = useSettingsStore(state => state.setSendChecksum);
+  // Escolha salva é dado externo: inválida vale como nenhuma.
+  const checksum = readChecksumChoice(storedChecksum) ?? null;
   const { t } = useLanguage();
 
   const [rxActive, setRxActive] = useState(false);
@@ -59,7 +65,8 @@ export function CommandBar() {
     ? (hex.error === "invalid" ? t("hex_error_invalid").replace("{token}", hex.token ?? "")
       : hex.error === "odd" ? t("hex_error_odd") : t("hex_error_empty"))
     : null;
-  const hexCount = hex?.ok ? hex.bytes.length + lineEndingBytes(lineEnding).length : null;
+  const checksumPreview = hex?.ok && checksum ? formatHex(checksumBytes(checksum, hex.bytes)) : null;
+  const hexCount = hex?.ok ? withChecksum(hex.bytes, checksum).length + lineEndingBytes(lineEnding).length : null;
 
   // Só remove quebras de linha e indentação; não faz JSON.parse/stringify
   // (que alteraria números grandes, "1.0" e chaves repetidas).
@@ -112,7 +119,8 @@ export function CommandBar() {
     if (isHex) {
       const parsed = parseHexBytes(sentText);
       if (!parsed.ok) { toast.error(hexError ?? t("hex_error_empty")); return; }
-      bytes = new Uint8Array([...parsed.bytes, ...lineEndingBytes(lineEnding)]);
+      // Checksum sobre os bytes digitados, antes do fim de linha.
+      bytes = new Uint8Array([...withChecksum(parsed.bytes, checksum), ...lineEndingBytes(lineEnding)]);
     }
     try {
       await sendAction(async () => {
@@ -251,13 +259,13 @@ export function CommandBar() {
             aria-invalid={Boolean(hexError)}
             aria-describedby={isHex ? "serial-send-hex-status" : undefined}
             spellCheck={false}
-            className={`w-full bg-slate-50 dark:bg-slate-950 border text-slate-800 dark:text-slate-200 text-sm rounded-md pl-3 ${isHex ? "pr-24" : "pr-8"} py-2 focus:outline-none font-mono transition-colors placeholder:text-slate-500 dark:placeholder:text-slate-500 ${hexError ? "border-red-500 focus:border-red-500" : "border-slate-300 dark:border-slate-700 focus:border-blue-500"}`}
+            className={`w-full bg-slate-50 dark:bg-slate-950 border text-slate-800 dark:text-slate-200 text-sm rounded-md pl-3 ${isHex ? (checksumPreview ? "pr-44" : "pr-24") : "pr-8"} py-2 focus:outline-none font-mono transition-colors placeholder:text-slate-500 dark:placeholder:text-slate-500 ${hexError ? "border-red-500 focus:border-red-500" : "border-slate-300 dark:border-slate-700 focus:border-blue-500"}`}
           />
           {isHex ? (
             <span id="serial-send-hex-status" aria-live="polite"
               className={`absolute right-2 top-1/2 -translate-y-1/2 text-xs font-mono ${hexError ? "text-red-600 dark:text-red-400" : "text-slate-500 dark:text-slate-400"}`}>
               {hexError ? <span className="sr-only">{hexError}</span> : null}
-              {hexError ? "!" : hexCount !== null ? t("send_bytes_count").replace("{n}", String(hexCount)) : ""}
+              {hexError ? "!" : hexCount !== null ? `${checksumPreview ? `+ ${checksumPreview} · ` : ""}${t("send_bytes_count").replace("{n}", String(hexCount))}` : ""}
             </span>
           ) : (
             <div className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-600" aria-hidden="true">
@@ -270,6 +278,8 @@ export function CommandBar() {
             </div>
           )}
         </div>
+
+        {isHex && <ChecksumPicker compact value={checksum} onChange={setSendChecksum} />}
 
         <div className="relative group shrink-0">
           <div className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 group-hover:text-blue-500 transition-colors pointer-events-none">

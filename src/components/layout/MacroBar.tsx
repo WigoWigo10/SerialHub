@@ -6,6 +6,7 @@ import { useLanguage } from "../../hooks/useLanguage";
 import { ModalDialog } from "../ui/ModalDialog";
 import { flattenPastedJson, type LineEnding } from "../../lib/serialActions";
 import { sendPayload } from "../../lib/macroSend";
+import { ChecksumPicker } from "../ui/ChecksumPicker";
 import {
   MACRO_LIMIT, MACRO_NAME_MAX, REPEAT_COUNT_MAX, REPEAT_INTERVAL_MAX_MS, REPEAT_INTERVAL_MIN_MS,
   macroByteCount, runMacro, sanitizeMacros, validateMacro, type SerialMacro,
@@ -168,7 +169,9 @@ function MacroEditor({ macro, isNew, onCancel, onSave, onDelete }: {
   const [repeatOn, setRepeatOn] = useState(Boolean(macro.repeat));
   const [interval, setIntervalText] = useState(String(macro.repeat?.intervalMs ?? 500));
   const [count, setCount] = useState(String(macro.repeat?.count ?? 10));
-  const candidate: SerialMacro = { ...draft, repeat: repeatOn ? { intervalMs: Number(interval), count: Number(count) } : null };
+  // TXT nunca leva checksum; trocar para TXT descarta a escolha.
+  const candidate: SerialMacro = { ...draft, checksum: draft.format === "HEX" ? draft.checksum ?? null : null,
+    repeat: repeatOn ? { intervalMs: Number(interval), count: Number(count) } : null };
   const error = validateMacro(candidate);
   const bytes = macroByteCount(candidate);
   const showError = error && !(error === "name" && !draft.name) && !(error === "content" && !draft.content);
@@ -202,6 +205,12 @@ function MacroEditor({ macro, isNew, onCancel, onSave, onDelete }: {
             </select>
           </div>
         </div>
+        {draft.format === "HEX" && (
+          <div>
+            <label htmlFor="macro-checksum" className={label}>{t("checksum_label")}</label>
+            <ChecksumPicker id="macro-checksum" value={draft.checksum ?? null} onChange={checksum => setDraft({ ...draft, checksum })} />
+          </div>
+        )}
         <div>
           <label htmlFor="macro-content" className={label}>{t("macro_content")}</label>
           <input id="macro-content" className={`${field} font-mono`} spellCheck={false} value={draft.content}

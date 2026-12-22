@@ -96,6 +96,15 @@ impl SerialRecording {
         })
     }
 
+    /// Event line (connection lost, reconnected) in an active recording.
+    pub fn note(&mut self, text: &str) -> Result<(), String> {
+        self.append(|writer| {
+            writer.write_all(b"\n>>> [SERIAL] ")?;
+            writer.write_all(text.as_bytes())?;
+            writer.write_all(b"\n")
+        })
+    }
+
     pub fn finish(&mut self) -> Result<(), String> {
         let Some(mut writer) = self.writer.take() else {
             return Ok(());

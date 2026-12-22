@@ -97,6 +97,7 @@ function StatusPill({ onOpen, openLabel, className, children }: {
 export function TerminalArea() {
   const { t } = useLanguage();
   const serialSessionId = useSettingsStore(state => state.serialSessionId);
+  const reconnectingPort = useSettingsStore(state => state.serialReconnecting?.port_name ?? null);
   const terminalRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -115,6 +116,7 @@ export function TerminalArea() {
   const openSearchRef = useRef<() => void>(() => {});
   const highlighterRef = useRef<TerminalHighlighter | null>(null);
   const highlightTimer = useRef<ReturnType<typeof setTimeout>>();
+  const linkRef = useRef({ connected: false, reconnecting: false, noted: null as string | null });
   const [dataVersion, setDataVersion] = useState(0);
   const dataTimer = useRef<ReturnType<typeof setTimeout>>();
   const [outputHost, setOutputHost] = useState<HTMLDivElement | null>(null);
@@ -193,6 +195,7 @@ export function TerminalArea() {
   const currentStatus = useMemo(() => {
     if (tempMessage) return { text: tempMessage, color: "text-slate-400 dark:text-slate-500", icon: Eraser, animate: false };
     
+    if (!connected && reconnectingPort) return { text: `${t('status_reconnecting')} ${reconnectingPort}`, color: "text-amber-600 dark:text-amber-400", icon: Activity, animate: true };
     if (!connected) return { text: t('disconnected'), color: "text-red-500", icon: Unplug, animate: false };
     
     if (isReceiving) return { text: t('receiving'), color: "text-emerald-500", icon: Activity, animate: true };
@@ -200,7 +203,7 @@ export function TerminalArea() {
     const portText = activePort ? `${t('connected_status')}: ${activePort}` : t('connected_status');
     return { text: portText, color: "text-blue-500", icon: Wifi, animate: false };
 
-  }, [connected, activePort, isReceiving, tempMessage, t]);
+  }, [connected, activePort, isReceiving, tempMessage, reconnectingPort, t]);
 
   useEffect(() => { showTimestampRef.current = showTimestamp; }, [showTimestamp]);
   useEffect(() => { viewModeRef.current = viewMode; }, [viewMode]);
@@ -210,8 +213,28 @@ export function TerminalArea() {
 
   useEffect(() => {
     const tail = presentation.current.finish(showTimestampRef.current, getTimeBadge);
-    if (tail) xtermRef.current?.write(tail);
-  }, [serialSessionId, connected]);
+    const term = xtermRef.current;
+    if (tail) term?.write(tail);
+    // Mark link loss and reconnection in the history; a user disconnect has no error.
+    const previous = linkRef.current;
+    const reconnecting = reconnectingPort !== null;
+    const { serialError, activePort: port } = useSettingsStore.getState();
+    linkRef.current = { connected, reconnecting, noted: previous.noted };
+    if (!term) return;
+    const note = (text: string) => {
+      const start = term.buffer?.active && term.buffer.active.cursorX > 0 ? '\r\n' : '';
+      term.write(`${start}\x1b[33m— ${text} —\x1b[0m\r\n`);
+    };
+    if (previous.connected && !connected && serialError) {
+      note(`${t('terminal_link_lost')}: ${serialError}`);
+      linkRef.current.noted = serialError;
+    } else if (connected && previous.reconnecting) {
+      note(t('terminal_reconnected').replace('{port}', port ?? ''));
+    } else if (previous.reconnecting && !reconnecting && !connected && serialError && serialError !== previous.noted) {
+      // Gave up (a cancel keeps the loss message already shown).
+      note(serialError);
+    }
+  }, [serialSessionId, connected, reconnectingPort]);
   
   const checkPosition = (term: Terminal) => { 
       const isAtBottom = term.buffer.active.viewportY >= term.buffer.active.baseY;

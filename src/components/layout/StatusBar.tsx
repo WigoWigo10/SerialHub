@@ -1,6 +1,7 @@
 ﻿import { useShallow } from "zustand/react/shallow";
 import { useState, useEffect } from "react";
 import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { version as configuredVersion } from "../../../src-tauri/tauri.conf.json";
 import { Plug, Unplug, AlertTriangle, Circle, Cloud, CloudOff, Loader2 } from "lucide-react";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -32,7 +33,7 @@ export function StatusBar() {
   const [version, setVersion] = useState(configuredVersion);
   const { t } = useLanguage();
 
-  const { isRecording, recordingPath, connected, activePort, serialParameters, serialError } = useSettingsStore(
+  const { isRecording, recordingPath, connected, activePort, serialParameters, serialError, serialReconnecting } = useSettingsStore(
     useShallow((state) => ({
       isRecording: state.isRecording,
       recordingPath: state.recordingPath,
@@ -40,6 +41,7 @@ export function StatusBar() {
       activePort: state.activePort,
       serialParameters: state.serialParameters,
       serialError: state.serialError,
+      serialReconnecting: state.serialReconnecting,
     })),
   );
   const mqttSnapshot = useMqttSessionStore(state => state.snapshot);
@@ -48,9 +50,12 @@ export function StatusBar() {
     getVersion().then(value => setVersion(value || configuredVersion)).catch(() => setVersion(configuredVersion));
   }, []);
 
-  const serial = describeSerial({ connected, activePort, params: serialParameters, error: serialError });
+  const serial = describeSerial({ connected, activePort, params: serialParameters, error: serialError, reconnecting: serialReconnecting });
   const mqtt = describeMqtt(mqttSnapshot);
-  const serialIcon = serial.tone === "ok" ? <Plug size={12} /> : serial.tone === "error" ? <AlertTriangle size={12} /> : <Unplug size={12} />;
+  const serialIcon = serial.tone === "ok" ? <Plug size={12} /> : serial.tone === "error" ? <AlertTriangle size={12} />
+    : serial.tone === "busy" ? <Loader2 size={12} className="motion-safe:animate-spin" /> : <Unplug size={12} />;
+  // Cancelar chega à tarefa do backend, não só ao estado visual.
+  const cancelReconnect = () => { invoke("cancel_serial_reconnect").catch(error => console.error("Falha ao cancelar a reconexão:", error)); };
   const mqttIcon = mqtt?.tone === "ok" ? <Cloud size={12} /> : mqtt?.tone === "busy" ? <Loader2 size={12} className="motion-safe:animate-spin" /> : <CloudOff size={12} />;
   const recordingTitle = [t("status_recording_title"), recordingPath].filter(Boolean).join(" ");
 
@@ -72,6 +77,12 @@ export function StatusBar() {
         )}
         {mqtt && <Item item={mqtt} icon={mqttIcon} t={t} />}
         <Item item={serial} icon={serialIcon} t={t} />
+        {serialReconnecting && (
+          <button type="button" onClick={cancelReconnect}
+            className="shrink-0 rounded border border-amber-600 px-1.5 leading-4 text-amber-800 hover:bg-amber-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 dark:border-amber-400 dark:text-amber-300 dark:hover:bg-amber-950/40">
+            {t("status_reconnect_cancel")}
+          </button>
+        )}
       </div>
     </footer>
   );

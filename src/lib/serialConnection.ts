@@ -4,6 +4,15 @@ export interface SerialConnectionState {
   connected: boolean;
   port_name: string | null;
   error: string | null;
+  /** Presente enquanto o backend tenta reabrir uma porta perdida. */
+  reconnecting?: SerialReconnectState | null;
+}
+
+export interface SerialReconnectState {
+  port_name: string;
+  attempt: number;
+  /** Fim da janela de tentativas, em ms Unix. */
+  deadline_ms: number;
 }
 
 interface StateMonitor<T> {

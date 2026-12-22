@@ -277,3 +277,23 @@ fn finishing_waits_for_inflight_rx_and_ignores_packets_after_stop() {
     assert_eq!(shared.lock().unwrap().bytes, b"RX");
     assert_eq!(shared.lock().unwrap().drops, 1);
 }
+
+#[test]
+fn connection_notes_continue_the_same_recording_between_raw_bytes() {
+    let mut recording = SerialRecording::default();
+    let (writer, shared) = mock_writer(usize::MAX, usize::MAX);
+    recording.start_writer("log.txt".into(), Box::new(writer)).unwrap();
+    recording.rx(b"I (1) boot").unwrap();
+    recording.note("Conexão perdida com COM58: acesso negado").unwrap();
+    recording.note("Reconectado a COM58").unwrap();
+    recording.rx(b"I (1) boot").unwrap();
+    assert_eq!(
+        String::from_utf8(shared.lock().unwrap().bytes.clone()).unwrap(),
+        "I (1) boot\n>>> [SERIAL] Conexão perdida com COM58: acesso negado\n\n>>> [SERIAL] Reconectado a COM58\nI (1) boot"
+    );
+    assert!(recording.snapshot().recording);
+    // Without an active recording, notes are ignored.
+    recording.finish().unwrap();
+    recording.note("ignorada").unwrap();
+    assert!(!String::from_utf8(shared.lock().unwrap().bytes.clone()).unwrap().contains("ignorada"));
+}

@@ -40,6 +40,8 @@ pub struct SerialState {
     pub recording: Arc<Mutex<serial_recording::SerialRecording>>,
     pub tx_count: Arc<std::sync::atomic::AtomicU64>,
     pub rx_count: Arc<std::sync::atomic::AtomicU64>,
+    /// Reopen a lost monitor port (frontend setting, on by default).
+    pub auto_reconnect: Arc<std::sync::atomic::AtomicBool>,
 }
 
 mod serial_session;
@@ -72,6 +74,7 @@ pub fn run() {
             recording: Arc::new(Mutex::new(serial_recording::SerialRecording::default())),
             tx_count: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             rx_count: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            auto_reconnect: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         })
         .manage(mqtt_cmd::MqttState::default()) // <--- INICIALIZA O ESTADO MQTT
         .manage(bench_capture::Capture::default())
@@ -93,9 +96,16 @@ pub fn run() {
             let state = app.state::<SerialState>();
             let session = state.session.clone();
             let notifier = app.handle().clone();
-            let supervisor = serial_session::spawn_failure_supervisor(session, failure_receiver, move |snapshot| {
-                if let Some(error) = &snapshot.error { let _ = notifier.emit("connection-lost", error); }
+            let supervisor = serial_session::spawn_failure_supervisor_with(session, failure_receiver, move |session, snapshot| {
+                let port = session.config.as_ref().map(|config| config.port_name.clone());
+                if let Some(error) = &snapshot.error {
+                    let _ = notifier.emit("connection-lost", error);
+                    commands::serial_cmd::note_connection_lost(&notifier, port.as_deref(), error);
+                }
                 let _ = notifier.emit("serial-connection-state", snapshot);
+                if commands::serial_cmd::start_reconnect(&notifier, session) {
+                    let _ = notifier.emit("serial-connection-state", session.snapshot());
+                }
             })?;
             *state.cleanup_worker.lock().unwrap() = Some(supervisor);
             #[cfg(debug_assertions)]
@@ -262,6 +272,8 @@ pub fn run() {
             // Serial Port Commands
             commands::serial_cmd::list_ports,
             commands::serial_cmd::open_port,
+            commands::serial_cmd::cancel_serial_reconnect,
+            commands::serial_cmd::set_serial_auto_reconnect,
             commands::serial_cmd::close_port,
             commands::serial_cmd::serial_connection_state,
             commands::serial_cmd::write_serial,
@@ -296,7 +308,11 @@ pub fn run() {
                     tauri::async_runtime::block_on(state.service.shutdown());
                 }
                 if let Some(state) = app.try_state::<SerialState>() {
-                    if let Ok(mut session) = state.session.lock() { let _ = session.stop(); }
+                    let retired = state.session.lock().ok().and_then(|mut session| {
+                        let _ = session.stop();
+                        session.take_retired_reconnect()
+                    });
+                    if let Some(worker) = retired { let _ = worker.join(); }
                     if let Ok(mut recording) = state.recording.lock() {
                         if let Err(error) = recording.finish() { eprintln!("{error}"); }
                     }

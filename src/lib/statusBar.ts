@@ -20,10 +20,15 @@ export function serialFrame(params: SerialParameters): string {
 
 export function describeSerial(state: {
   connected: boolean; activePort: string | null; params: SerialParameters; error: string | null;
+  reconnecting?: { port_name: string; attempt: number } | null;
 }): StatusItem {
   if (state.connected) {
     const port = state.activePort ?? '?';
     return { tone: 'ok', label: 'status_connected', detail: `${port} · ${serialFrame(state.params)}` };
+  }
+  if (state.reconnecting) {
+    const { port_name, attempt } = state.reconnecting;
+    return { tone: 'busy', label: 'status_reconnecting', detail: attempt > 0 ? `${port_name} · #${attempt}` : port_name };
   }
   // O backend informa o motivo quando a sessão termina por falha; não esconder.
   if (state.error) return { tone: 'error', label: 'status_serial_error', detail: state.error };

@@ -11,4 +11,11 @@ export function useSerialConnection() {
     apply: state => useSettingsStore.getState().applySerialConnection(state),
     reportError: error => console.error('Falha ao acompanhar conexão Serial:', error),
   }), []);
+
+  // A opção salva vale no backend, que decide reconectar quando a porta cai.
+  const autoReconnect = useSettingsStore(state => state.autoReconnect);
+  useEffect(() => {
+    invoke('set_serial_auto_reconnect', { enabled: autoReconnect })
+      .catch(error => console.error('Falha ao aplicar a reconexão automática:', error));
+  }, [autoReconnect]);
 }

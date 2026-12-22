@@ -36,7 +36,7 @@ const ITEMS: { id: ActivityMode; icon: LucideIcon; title: LanguageKey }[] = [
 ];
 
 export function ActivityBar() {
-  const { activityMode, setActivityMode, toggleSidebar, isSidebarOpen, connected, activePort, isRecording, serialError } = useSettingsStore(
+  const { activityMode, setActivityMode, toggleSidebar, isSidebarOpen, connected, activePort, isRecording, serialError, serialReconnecting } = useSettingsStore(
     useShallow((state) => ({
       activityMode: state.activityMode,
       setActivityMode: state.setActivityMode,
@@ -46,6 +46,7 @@ export function ActivityBar() {
       activePort: state.activePort,
       isRecording: state.isRecording,
       serialError: state.serialError,
+      serialReconnecting: state.serialReconnecting,
     })),
   );
   const mqttSnapshot = useMqttSessionStore(state => state.snapshot);
@@ -53,7 +54,7 @@ export function ActivityBar() {
   const { t } = useLanguage();
 
   const indicators: Partial<Record<ActivityMode, Indicator | null>> = {
-    SERIAL: serialIndicator({ connected, activePort, recording: isRecording, error: serialError }),
+    SERIAL: serialIndicator({ connected, activePort, recording: isRecording, error: serialError, reconnecting: serialReconnecting }),
     MQTT: mqttIndicator(mqttSnapshot),
     BLUETOOTH: bluetooth,
     SPY: bridge,

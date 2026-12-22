@@ -317,3 +317,36 @@ fn transient_native_errors_do_not_end_a_session() {
         io::ErrorKind::BrokenPipe
     )));
 }
+
+#[test]
+fn read_failure_can_start_a_reconnection_in_the_same_transition_and_keeps_parameters() {
+    let session = Arc::new(Mutex::new(SerialSession::default()));
+    let (failures, receiver) = mpsc::channel();
+    let (events, notifications) = mpsc::channel();
+    let supervisor = spawn_failure_supervisor_with(session.clone(), receiver, move |session, lost| {
+        // Same lock as the failure: no other transition can run in between.
+        let config = session.config.clone().expect("parameters survive the failure");
+        let cancel = session.begin_reconnect(reconnect::ReconnectInfo::new(config.port_name, reconnect::RECONNECT_WINDOW));
+        events.send((lost, session.snapshot(), cancel)).unwrap();
+    })
+    .unwrap();
+    let (connection, shared) = fake_connection("COM58");
+    attach(&session, connection, failures.clone(), |_| Ok(()));
+    session.lock().unwrap().config = Some(SerialConfig::new("COM58", 115200));
+    shared.lock().unwrap().read_error = Some(io::ErrorKind::PermissionDenied);
+    let (lost, reconnecting, cancel) = notifications.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(!lost.connected && lost.reconnecting.is_none());
+    assert!(reconnecting.revision > lost.revision);
+    assert_eq!(reconnecting.reconnecting.as_ref().unwrap().port_name, "COM58");
+    assert!(reconnecting.error.unwrap().contains("simulated read"), "the reason stays visible");
+
+    // The reopened port is a new session; finishing clears the reconnection.
+    let (next, _next_shared) = fake_connection("COM58");
+    attach(&session, next, failures.clone(), |_| Ok(()));
+    let done = session.lock().unwrap().finish_reconnect(&cancel, None).unwrap();
+    assert!(done.connected && done.reconnecting.is_none() && done.error.is_none());
+    assert!(done.session_id > lost.session_id);
+    session.lock().unwrap().stop().unwrap();
+    failures.send(SessionFailure::Shutdown).unwrap();
+    supervisor.join().unwrap();
+}

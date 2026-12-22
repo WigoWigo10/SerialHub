@@ -22,6 +22,8 @@ commands.allow = [
   "list_ports",
   "virtual_serial_ports",
   "open_port",
+  "cancel_serial_reconnect",
+  "set_serial_auto_reconnect",
   "close_port",
   "serial_connection_state",
   "write_serial",

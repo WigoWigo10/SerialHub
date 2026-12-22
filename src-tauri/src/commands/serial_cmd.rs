@@ -1,11 +1,17 @@
 use crate::bench_capture::Capture;
 use crate::serial_recording::{transmit_reported, RecordingSnapshot};
-use crate::serial_session::{spawn_reader, transient_error, ConnectionSnapshot, SessionFailure};
+use crate::serial_session::reconnect::{self, ReconnectInfo, Step, RECONNECT_WINDOW};
+use crate::serial_session::{
+    spawn_reader, transient_error, ConnectionSnapshot, SerialSession, SessionFailure,
+};
 use crate::SerialState;
 use serialhub_core::{
     DataBits, FlowControl, Parity, SerialConfig, SerialConnection, SerialPortInfo, StopBits,
 };
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
 #[cfg(test)]
 use std::time::Duration;
 use tauri::{command, AppHandle, Emitter, Manager, State};
@@ -26,23 +32,45 @@ pub fn open_port(
     stop_bits: u8,
     state: State<'_, SerialState>,
 ) -> Result<String, String> {
-    let mut session = state.session.lock().map_err(|_| "Lock fail")?;
-    if app.state::<crate::serial_bridge::Bridge>().reserved() {
-        return Err("Encerre a ponte Serial antes de abrir o monitor.".into());
-    }
-    let stopped = session.stop();
-    let _ = app.emit("serial-connection-state", session.snapshot());
-    stopped?;
-
-    println!("Conectando a {}...", port_name);
     let config = gui_config(
-        port_name.clone(),
+        port_name,
         baud_rate,
         data_bits,
         &flow_control,
         &parity,
         stop_bits,
     );
+    let (result, retired) = {
+        let mut session = state.session.lock().map_err(|_| "Lock fail")?;
+        if app.state::<crate::serial_bridge::Bridge>().reserved() {
+            return Err("Encerre a ponte Serial antes de abrir o monitor.".into());
+        }
+        let stopped = session.stop();
+        let retired = session.take_retired_reconnect();
+        let _ = app.emit("serial-connection-state", session.snapshot());
+        let result = stopped.and_then(|()| open_monitor(&app, &state, &mut session, config));
+        if result.is_ok() {
+            let _ = app.emit("serial-connection-state", session.snapshot());
+        }
+        (result, retired)
+    };
+    // The cancelled reconnect worker locks the session; join it unlocked.
+    if let Some(worker) = retired {
+        let _ = worker.join();
+    }
+    result
+}
+
+/// Opens `config` into an idle session and starts its reader. Shared by the
+/// open command and the reconnect worker; the caller emits the new snapshot.
+fn open_monitor(
+    app: &AppHandle,
+    state: &SerialState,
+    session: &mut SerialSession,
+    config: SerialConfig,
+) -> Result<String, String> {
+    let port_name = config.port_name.clone();
+    println!("Conectando a {}...", port_name);
     let mut port = SerialConnection::open(&config).map_err(|e| format!("Falha ao abrir: {}", e))?;
     let _ = port.clear_input();
     let port_clone = port.try_clone().map_err(|e| e.to_string())?;
@@ -50,6 +78,7 @@ pub fn open_port(
     let _ = port.set_dtr(false);
     let _ = port.set_rts(false);
     let keep_running = session.start(port, port_name.clone())?;
+    session.config = Some(config);
     let session_id = session.snapshot().session_id;
     let capture = app.state::<Capture>().inner().clone();
     let recording_arc = state.recording.clone();
@@ -76,13 +105,13 @@ pub fn open_port(
     match worker {
         Ok(worker) => session.workers.push(worker),
         Err(error) => {
-            let stopped = session.stop();
+            // Keep a reconnection alive so its worker retries this failure.
+            let stopped = session.stop_reader();
             let _ = app.emit("serial-connection-state", session.snapshot());
             stopped?;
             return Err(format!("Falha ao iniciar leitura: {}", error));
         }
     }
-    let _ = app.emit("serial-connection-state", session.snapshot());
     Ok(format!("Conectado a {}", port_name))
 }
 
@@ -124,9 +153,15 @@ pub(crate) fn gui_config(
 pub async fn close_port(app: AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<SerialState>();
-        let mut session = state.session.lock().map_err(|_| "Lock fail")?;
-        let stopped = session.stop();
-        let _ = app.emit("serial-connection-state", session.snapshot());
+        let (stopped, retired) = {
+            let mut session = state.session.lock().map_err(|_| "Lock fail")?;
+            let stopped = session.stop();
+            let _ = app.emit("serial-connection-state", session.snapshot());
+            (stopped, session.take_retired_reconnect())
+        };
+        if let Some(worker) = retired {
+            let _ = worker.join();
+        }
         stopped?;
 
         println!("Desconectado.");
@@ -134,6 +169,141 @@ pub async fn close_port(app: AppHandle) -> Result<String, String> {
     })
     .await
     .map_err(|error| format!("Falha ao aguardar o encerramento Serial: {error}"))?
+}
+
+/// Starts reopening the port the failed session used, when enabled. Called by
+/// the failure supervisor with the session locked, right after the failure.
+pub(crate) fn start_reconnect(app: &AppHandle, session: &mut SerialSession) -> bool {
+    let state = app.state::<SerialState>();
+    if !state.auto_reconnect.load(Ordering::Acquire)
+        || app.state::<crate::serial_bridge::Bridge>().reserved()
+    {
+        return false;
+    }
+    let Some(config) = session.config.clone() else {
+        return false;
+    };
+    let cancel = session.begin_reconnect(ReconnectInfo::new(config.port_name.clone(), RECONNECT_WINDOW));
+    let worker_app = app.clone();
+    let worker_cancel = cancel.clone();
+    match std::thread::Builder::new()
+        .name("serial-reconnect".into())
+        .spawn(move || reconnect_worker(worker_app, worker_cancel, config))
+    {
+        Ok(worker) => session.set_reconnect_worker(worker),
+        Err(error) => {
+            session.finish_reconnect(&cancel, Some(format!("Falha ao iniciar a reconexão: {error}")));
+        }
+    }
+    true
+}
+
+fn note_recording(app: &AppHandle, state: &SerialState, text: &str) {
+    if let Ok(mut recording) = state.recording.lock() {
+        if recording.note(text).is_err() {
+            let _ = app.emit("serial-recording-state", recording.snapshot());
+        }
+    }
+}
+
+/// Marks the loss of the port in an active recording.
+pub(crate) fn note_connection_lost(app: &AppHandle, port_name: Option<&str>, error: &str) {
+    let state = app.state::<SerialState>();
+    note_recording(app, &state, &format!("Conexão perdida com {}: {error}", port_name.unwrap_or("a porta")));
+}
+
+fn reconnect_worker(app: AppHandle, cancel: Arc<AtomicBool>, config: SerialConfig) {
+    let state = app.state::<SerialState>();
+    let name = config.port_name.clone();
+    let outcome = reconnect::run(
+        &cancel,
+        Instant::now() + RECONNECT_WINDOW,
+        Instant::now,
+        || {
+            serialhub_core::list_ports()
+                .map(|ports| ports.iter().any(|port| port.port_name.eq_ignore_ascii_case(&name)))
+                .unwrap_or(false)
+        },
+        |attempt| {
+            let Ok(mut session) = state.session.lock() else {
+                return Step::Abort("Falha no lock da sessão Serial".into());
+            };
+            if !session.reconnect_current(&cancel) || session.connection.is_some() {
+                return Step::Superseded;
+            }
+            if app.state::<crate::serial_bridge::Bridge>().reserved() {
+                return Step::Abort("Ponte Serial ativa; reconexão cancelada.".into());
+            }
+            if let Some(snapshot) = session.note_reconnect_attempt(attempt) {
+                let _ = app.emit("serial-connection-state", snapshot);
+            }
+            match open_monitor(&app, &state, &mut session, config.clone()) {
+                Ok(_) => {
+                    if let Some(snapshot) = session.finish_reconnect(&cancel, None) {
+                        let _ = app.emit("serial-connection-state", snapshot);
+                    }
+                    note_recording(&app, &state, &format!("Reconectado a {name}"));
+                    Step::Connected
+                }
+                Err(error) => {
+                    eprintln!("Reconexão a {name}, tentativa {attempt}: {error}");
+                    Step::Retry
+                }
+            }
+        },
+        std::thread::sleep,
+    );
+    let reason = match outcome {
+        reconnect::Outcome::Expired => format!(
+            "Reconexão a {name} abandonada após {} min sem sucesso.",
+            RECONNECT_WINDOW.as_secs() / 60
+        ),
+        reconnect::Outcome::Aborted(reason) => reason,
+        reconnect::Outcome::Connected | reconnect::Outcome::Cancelled => return,
+    };
+    let Ok(mut session) = state.session.lock() else { return };
+    if let Some(snapshot) = session.finish_reconnect(&cancel, Some(reason.clone())) {
+        let _ = app.emit("serial-connection-state", snapshot);
+        note_recording(&app, &state, &reason);
+    }
+}
+
+fn cancel_reconnect_now(app: &AppHandle, state: &SerialState) -> Result<(), String> {
+    let worker = {
+        let mut session = state.session.lock().map_err(|_| "Lock fail")?;
+        let before = session.snapshot().revision;
+        let worker = session.cancel_reconnect();
+        if session.snapshot().revision != before {
+            let _ = app.emit("serial-connection-state", session.snapshot());
+        }
+        worker
+    };
+    if let Some(worker) = worker {
+        let _ = worker.join();
+    }
+    Ok(())
+}
+
+#[command]
+pub async fn cancel_serial_reconnect(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<SerialState>();
+        cancel_reconnect_now(&app, &state)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Turning the option off also cancels a reconnection in progress.
+#[command]
+pub async fn set_serial_auto_reconnect(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<SerialState>();
+        state.auto_reconnect.store(enabled, Ordering::Release);
+        if enabled { Ok(()) } else { cancel_reconnect_now(&app, &state) }
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[command]

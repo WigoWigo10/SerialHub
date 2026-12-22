@@ -1,11 +1,20 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { transitionTheme } from '../lib/themeTransition';
-import type { SerialConnectionState } from '../lib/serialConnection';
+import type { SerialConnectionState, SerialReconnectState } from '../lib/serialConnection';
 import type { SerialRecordingState } from '../lib/serialConnection';
 import type { SerialParameters, LineEnding } from '../lib/serialActions';
 import type { SerialMacro } from '../lib/serialMacros';
 import type { HighlightRule } from '../lib/terminalHighlight';
+
+/** Aceita só um estado de reconexão bem formado vindo do backend. */
+export function reconnectState(value: unknown): SerialReconnectState | null {
+  if (!value || typeof value !== 'object') return null;
+  const state = value as Partial<SerialReconnectState>;
+  return typeof state.port_name === 'string' && Number.isSafeInteger(state.attempt) && Number.isFinite(state.deadline_ms)
+    ? { port_name: state.port_name, attempt: state.attempt!, deadline_ms: state.deadline_ms! }
+    : null;
+}
 
 export type ThemePreference = 'dark' | 'light' | 'system';
 
@@ -84,6 +93,10 @@ interface SettingsState {
   serialRevision: number;
   serialSessionId: number;
   serialError: string | null;
+  serialReconnecting: SerialReconnectState | null;
+  /** Reabrir automaticamente a porta perdida (aplicado no backend). */
+  autoReconnect: boolean;
+  setAutoReconnect: (enabled: boolean) => void;
   applySerialConnection: (snapshot: SerialConnectionState) => void;
   activePort: string | null;
   connectionStartTime: number | null;
@@ -156,6 +169,9 @@ export const useSettingsStore = create<SettingsState>()(
       serialRevision: -1,
       serialSessionId: 0,
       serialError: null,
+      serialReconnecting: null,
+      autoReconnect: true,
+      setAutoReconnect: (autoReconnect) => set({ autoReconnect }),
       applySerialConnection: (snapshot) => set(state => {
         if (!Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0
           || !Number.isSafeInteger(snapshot.session_id) || snapshot.session_id < 0
@@ -166,6 +182,7 @@ export const useSettingsStore = create<SettingsState>()(
           serialRevision: snapshot.revision,
           serialSessionId: snapshot.session_id,
           serialError: snapshot.error,
+          serialReconnecting: snapshot.connected ? null : reconnectState(snapshot.reconnecting),
           connected: snapshot.connected,
           activePort: snapshot.connected ? snapshot.port_name : null,
           connectionStartTime: snapshot.connected ? (newSession ? Date.now() : state.connectionStartTime) : null,
@@ -250,6 +267,7 @@ export const useSettingsStore = create<SettingsState>()(
         terminalFontSize: state.terminalFontSize,
         macros: state.macros,
         highlightRules: state.highlightRules,
+        autoReconnect: state.autoReconnect,
         macrosOpen: state.macrosOpen,
         isSidebarOpen: state.isSidebarOpen,
         activityMode: restorableMode(state.activityMode),
@@ -261,6 +279,7 @@ export const useSettingsStore = create<SettingsState>()(
           ...current, ...saved,
           activityMode: restorableMode(saved.activityMode),
           highContrast: typeof saved.highContrast === 'boolean' ? saved.highContrast : null,
+          autoReconnect: typeof saved.autoReconnect === 'boolean' ? saved.autoReconnect : current.autoReconnect,
           systemPrefersContrast: current.systemPrefersContrast,
         };
       },

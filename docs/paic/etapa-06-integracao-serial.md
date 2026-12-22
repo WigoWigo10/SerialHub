@@ -146,3 +146,26 @@ Todos retornaram zero. **13 testes do procedimento passaram**, sem hardware: con
 | GUI conectar, receber, desconectar e reconectar | Pendente |
 
 Próximo passo: instalar/configurar manualmente um par virtual compatível, registrar as duas pontas e executar os procedimentos acima. Não há aprovação de testes nativos, instalação automática, commit, push ou merge nesta etapa.
+
+## Reconexão automática do monitor Serial (2026-12-22)
+
+**Problema:** quando a placa era desconectada, reiniciava ou era regravada, a sessão terminava com erro e era preciso reconectar à mão.
+
+**Solução:** opção "Reconectar automaticamente" em Configurações → Monitor, ligada por padrão e persistida em `autoReconnect`. A reconexão é feita no backend:
+
+- Quando uma sessão termina por falha de leitura ou escrita, o supervisor, no mesmo lock da falha, inicia uma thread `serial-reconnect` com a porta e os parâmetros da sessão perdida. Desconexão pelo usuário não reconecta.
+- Só a mesma porta, pelo nome, é reaberta. A thread espera o nome reaparecer na lista (a cada 0,5 s) e tenta abrir com intervalos crescentes (0,5 s, 1 s, 2 s, 5 s). Desiste após 5 minutos, com a mensagem "Reconexão a COMx abandonada após 5 min sem sucesso.".
+- Cada reabertura é uma sessão nova (`session_id` novo); envios presos à sessão anterior continuam recusados.
+- Cancelam a reconexão: o botão Cancelar da barra de status (`cancel_serial_reconnect`), Desconectar, abrir outra porta, desligar a opção (`set_serial_auto_reconnect`), Ponte/Escuta ativa e o encerramento do app. A thread é aguardada fora do lock da sessão.
+- Uma gravação (REC) ativa continua no mesmo arquivo, com as linhas `>>> [SERIAL] Conexão perdida com COMx: …`, `>>> [SERIAL] Reconectado a COMx` ou o motivo da desistência.
+- Na interface: a barra de status mostra "Reconectando COMx · #n" com Cancelar, o indicador da barra de atividades fica âmbar e o terminal registra a perda e a volta da conexão.
+
+**Contrato:** `ConnectionSnapshot` (`serial-connection-state` e `serial_connection_state`) ganhou `reconnecting: { port_name, attempt, deadline_ms } | null`. O frontend aceita snapshots sem o campo e descarta valores malformados. Os novos comandos estão em `src-tauri/permissions/serialhub.toml`.
+
+**Verificação:**
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml`: 80 aprovados, 6 ignorados (nativos). Novos testes cobrem espera pela porta, recuo entre tentativas, prazo, aborto, cancelamento, posse do estado pela tentativa atual, início no mesmo lock da falha com porta simulada, e marcações na gravação. Um desses testes encontrou um defeito durante o desenvolvimento: a abertura da nova sessão cancelava a própria reconexão. Foi corrigido separando `stop_reader` de `stop`.
+- `node --test tests/*.test.mjs`: 271/271, incluindo `tests/serial-reconnect.test.mjs`.
+- `npx tsc --noEmit`, `npm run build` e `git diff --check`.
+- Chromium com backend Tauri simulado: espera "Reconectando COM58 · #2" com Cancelar chamando `cancel_serial_reconnect`, linhas de perda/reconexão e desistência no terminal, e a opção sincronizada com o backend.
+
+**Limites:** não houve teste nativo de queda. O com0com não simula a remoção de uma porta, e a remoção física precisa ser feita com a placa (COM58) pelo usuário. A abertura em andamento não é interrompida pelo cancelamento (I/O bloqueante). Ao reabrir, o driver pode reiniciar a placa por DTR/RTS, como em qualquer abertura. A identidade é só pelo nome: outro aparelho que receba o mesmo número COM dentro da janela seria aberto.

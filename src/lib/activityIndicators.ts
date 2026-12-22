@@ -26,12 +26,13 @@ export function shortcutActivity(event: { key: string; ctrlKey: boolean; altKey:
 export type IndicatorTone = 'ok' | 'busy' | 'error' | 'recording';
 export interface Indicator { tone: IndicatorTone; /** Chave de tradução. */ label: string; detail: string | null }
 
-export function serialIndicator(state: { connected: boolean; activePort: string | null; recording: boolean; error: string | null }): Indicator | null {
+export function serialIndicator(state: { connected: boolean; activePort: string | null; recording: boolean; error: string | null; reconnecting?: { port_name: string } | null }): Indicator | null {
   if (state.connected) {
     return state.recording
       ? { tone: 'recording', label: 'indicator_recording', detail: state.activePort }
       : { tone: 'ok', label: 'indicator_connected', detail: state.activePort };
   }
+  if (state.reconnecting) return { tone: 'busy', label: 'indicator_reconnecting', detail: state.reconnecting.port_name };
   return state.error ? { tone: 'error', label: 'indicator_error', detail: state.error } : null;
 }
 

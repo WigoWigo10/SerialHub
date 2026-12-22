@@ -64,6 +64,8 @@ export function SettingsPage() {
     toggleLocalEcho: state.toggleLocalEcho,
     showTimestamp: state.showTimestamp,
     toggleTimestamp: state.toggleTimestamp,
+    autoReconnect: state.autoReconnect,
+    setAutoReconnect: state.setAutoReconnect,
     resetDisplayPreferences: state.resetDisplayPreferences,
   })));
   const { t } = useLanguage();
@@ -172,6 +174,10 @@ export function SettingsPage() {
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" checked={settings.showTimestamp} onChange={settings.toggleTimestamp} className="mt-0.5 accent-blue-600" />
               <span>{t("settings_timestamp")}<span className="block text-xs text-slate-600 dark:text-slate-400">{t("settings_timestamp_hint")}</span></span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" checked={settings.autoReconnect} onChange={event => settings.setAutoReconnect(event.target.checked)} className="mt-0.5 accent-blue-600" />
+              <span>{t("settings_auto_reconnect")}<span className="block text-xs text-slate-600 dark:text-slate-400">{t("settings_auto_reconnect_hint")}</span></span>
             </label>
           </div>
         </section>

@@ -74,3 +74,26 @@ export function serialPortPresentation(port: SerialPortInfo, t: (key: any) => st
   if (names.product && names.product !== reportedProduct) details.push({ label: t('serial_usb_catalog_product'), text: names.product });
   return present(`${label} · ${identity || unknownVendor}`);
 }
+
+/** Ponta de um par com0com informada pelo backend a partir do ID do dispositivo. */
+export interface VirtualPortEnd { port_name: string; pair: number; end: 'A' | 'B' }
+export interface VirtualPortEntry { port: SerialPortInfo; pair: number; end: 'A' | 'B'; peer?: string }
+
+/**
+ * Separa as portas com evidência de par virtual (ID do dispositivo) das demais.
+ * Tipo desconhecido sem essa evidência continua em "outros"; a porta original não é alterada.
+ */
+export function splitVirtualPorts(ports: readonly SerialPortInfo[], ends: readonly VirtualPortEnd[]) {
+  const key = (name: string) => name.toUpperCase();
+  const byName = new Map(ends.map(item => [key(item.port_name), item]));
+  const virtual: VirtualPortEntry[] = [];
+  const others: SerialPortInfo[] = [];
+  for (const port of ports) {
+    const item = port.port_type === 'USB' ? undefined : byName.get(key(port.port_name));
+    if (!item) { others.push(port); continue; }
+    const peer = ends.find(other => other.pair === item.pair && other.end !== item.end)?.port_name;
+    virtual.push({ port, pair: item.pair, end: item.end, peer });
+  }
+  virtual.sort((a, b) => a.pair - b.pair || a.end.localeCompare(b.end));
+  return { virtual, others };
+}

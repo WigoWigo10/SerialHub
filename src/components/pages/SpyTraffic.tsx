@@ -10,6 +10,8 @@ interface SpyChunk {
   side: "A" | "B";
   received_at_ms: number;
   bytes: number[];
+  /** Bytes aceitos pelo outro lado na Ponte/Interceptação; null na escuta. */
+  forwarded?: number | null;
 }
 
 interface SpyBatch {
@@ -72,6 +74,12 @@ export function SpyTraffic({ id, running, visible, portA, portB }: { id: string;
   const portName = (side: "A" | "B") => (side === "A" ? portA : portB) || t(side === "A" ? "bridge_port_a" : "bridge_port_b");
   const time = (ms: number) => `${clock.format(ms)}.${String(ms % 1000).padStart(3, "0")}`;
 
+  // Só sinaliza quando o outro lado aceitou menos bytes que o bloco recebido.
+  function partial(row: SpyChunk) {
+    if (row.forwarded === null || row.forwarded === undefined || row.forwarded >= row.bytes.length) return undefined;
+    return t("spy_chunk_partial").replace("{forwarded}", row.forwarded.toLocaleString(language)).replace("{total}", row.bytes.length.toLocaleString(language));
+  }
+
   function render(bytes: number[]) {
     if (view === "hex") return { value: toHex(Uint8Array.from(bytes)), note: undefined };
     const decoded = chunkText(bytes);
@@ -84,7 +92,8 @@ export function SpyTraffic({ id, running, visible, portA, portB }: { id: string;
   async function copy() {
     const lines = [...shown].reverse().map(row => {
       const { value, note } = render(row.bytes);
-      return `${time(row.received_at_ms)}\t${portName(row.side)}\t${view === "hex" ? "HEX" : "TXT"}\t${value}${note ? ` (${note})` : ""}`;
+      const notes = [note, partial(row)].filter(Boolean).join("; ");
+      return `${time(row.received_at_ms)}\t${portName(row.side)}\t${view === "hex" ? "HEX" : "TXT"}\t${value}${notes ? ` (${notes})` : ""}`;
     });
     try {
       await navigator.clipboard.writeText(lines.join("\n"));
@@ -143,6 +152,7 @@ export function SpyTraffic({ id, running, visible, portA, portB }: { id: string;
                 </div>
                 <p className="mt-1.5 whitespace-pre-wrap break-all font-mono">{value}</p>
                 {note && <p className="mt-1 text-amber-800 dark:text-amber-300">{note}</p>}
+                {partial(row) && <p role="note" className="mt-1 text-amber-800 dark:text-amber-300">{partial(row)}</p>}
               </li>
             );
           })}

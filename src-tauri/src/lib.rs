@@ -44,6 +44,7 @@ pub struct SerialState {
 
 mod serial_session;
 mod serial_bridge;
+mod virtual_ports;
 mod mqtt_session;
 mod serial_recording;
 mod bench_capture;
@@ -257,6 +258,7 @@ pub fn run() {
             serial_bridge::bridge_status,
             serial_bridge::bridge_stop,
             serial_bridge::spy_traffic,
+            virtual_ports::virtual_serial_ports,
             // Serial Port Commands
             commands::serial_cmd::list_ports,
             commands::serial_cmd::open_port,

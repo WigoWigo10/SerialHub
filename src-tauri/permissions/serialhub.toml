@@ -20,6 +20,7 @@ commands.allow = [
   "bridge_stop",
   "spy_traffic",
   "list_ports",
+  "virtual_serial_ports",
   "open_port",
   "close_port",
   "serial_connection_state",

@@ -75,6 +75,18 @@ fn same_port(a: &str, b: &str) -> bool {
 struct Direction {
     received: u64,
     forwarded: u64,
+    /// Blocks the target did not take in time (closed or idle peer); the
+    /// remainder was discarded and the session kept running.
+    stalled_writes: u64,
+}
+
+/// The target is not draining its input (e.g. a virtual pair end nobody has
+/// open). Other write errors stay fatal.
+fn stalled_write(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WriteZero | io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+    )
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -83,6 +95,8 @@ pub enum Mode {
     #[default]
     Bridge,
     Spy,
+    /// Ponte entre a porta real (A) e a ponta de um par virtual (B) usada por outro programa.
+    Intercept,
 }
 
 const SPY_HISTORY_LIMIT: usize = 96;
@@ -93,6 +107,8 @@ struct SpyChunk {
     side: &'static str,
     received_at_ms: u64,
     bytes: Vec<u8>,
+    /// Bytes aceitos pelo outro lado; `None` quando a sessão não encaminha (escuta).
+    forwarded: Option<u64>,
 }
 
 #[derive(Default)]
@@ -108,7 +124,13 @@ pub struct SpyBatch {
 }
 
 impl SpyHistory {
-    fn push(&mut self, side: &'static str, bytes: &[u8]) {
+    fn push(
+        &mut self,
+        side: &'static str,
+        received_at_ms: u64,
+        bytes: &[u8],
+        forwarded: Option<usize>,
+    ) {
         self.sequence += 1;
         if self.chunks.len() == SPY_HISTORY_LIMIT {
             self.chunks.pop_front();
@@ -116,8 +138,9 @@ impl SpyHistory {
         self.chunks.push_back(SpyChunk {
             sequence: self.sequence,
             side,
-            received_at_ms: now_ms(),
+            received_at_ms,
             bytes: bytes.to_vec(),
+            forwarded: forwarded.map(|count| count as u64),
         });
     }
 
@@ -218,25 +241,40 @@ fn forward(
             }
         };
         let received_at_ms = now_ms();
-        {
-            let mut progress = transfer.progress.lock();
-            progress.directions[direction].received += count as u64;
-            if writer.is_none() {
-                progress.spy.push(source, &buffer[..count]);
-            }
-        }
+        let bytes = &buffer[..count];
+        transfer.progress.lock().directions[direction].received += count as u64;
         let Some(writer) = writer.as_mut() else {
-            transfer.record(received_at_ms, source, &buffer[..count], 0);
+            transfer
+                .progress
+                .lock()
+                .spy
+                .push(source, received_at_ms, bytes, None);
+            transfer.record(received_at_ms, source, bytes, 0);
             continue;
         };
         if !transfer.running.load(Ordering::Acquire) {
-            transfer.record(received_at_ms, source, &buffer[..count], 0);
+            transfer
+                .progress
+                .lock()
+                .spy
+                .push(source, received_at_ms, bytes, Some(0));
+            transfer.record(received_at_ms, source, bytes, 0);
             break;
         }
-        let sent = transmit(writer, &buffer[..count]);
-        transfer.progress.lock().directions[direction].forwarded += sent.accepted as u64;
+        let sent = transmit(writer, bytes);
+        {
+            // The history shows the block with the prefix the target accepted.
+            let mut progress = transfer.progress.lock();
+            progress.directions[direction].forwarded += sent.accepted as u64;
+            if sent.error.as_ref().is_some_and(stalled_write) {
+                progress.directions[direction].stalled_writes += 1;
+            }
+            progress
+                .spy
+                .push(source, received_at_ms, bytes, Some(sent.accepted));
+        }
         transfer.record(received_at_ms, source, &buffer[..count], sent.accepted);
-        if let Some(error) = sent.error {
+        if let Some(error) = sent.error.filter(|error| !stalled_write(error)) {
             return Err(Fault {
                 side: target,
                 operation: "write",
@@ -319,7 +357,7 @@ impl State {
         let port_b = SerialConnection::open(&b).map_err(|error| format!("B: {error}"))?;
         let ((read_a, write_b), (read_b, write_a)) = match mode {
             Mode::Spy => ((port_a, None), (port_b, None)),
-            Mode::Bridge => {
+            Mode::Bridge | Mode::Intercept => {
                 let read_a = port_a.try_clone().map_err(|error| format!("A: {error}"))?;
                 let read_b = port_b.try_clone().map_err(|error| format!("B: {error}"))?;
                 ((read_a, Some(port_b)), (read_b, Some(port_a)))
@@ -400,7 +438,7 @@ impl State {
     }
 
     fn spy_traffic(&self, id: &str, after_sequence: u64) -> Result<SpyBatch, String> {
-        if self.snapshot.id.as_deref() != Some(id) || self.snapshot.mode != Mode::Spy {
+        if self.snapshot.id.as_deref() != Some(id) {
             return Err("bridge_stale".into());
         }
         Ok(match &self.session {
@@ -600,7 +638,7 @@ mod tests {
     fn spy_history_is_bounded_and_resumes_after_a_cursor() {
         let mut history = SpyHistory::default();
         for _ in 0..SPY_HISTORY_LIMIT + 1 {
-            history.push("B", &[0, 255]);
+            history.push("B", 1, &[0, 255], None);
         }
         let all = history.after(0);
         assert_eq!(all.overwritten, 1);
@@ -758,6 +796,22 @@ mod tests {
         assert_eq!(progress.directions[1].received, 4);
         assert_eq!(progress.directions[1].forwarded, 4);
         assert!(progress.fault.is_none());
+        // Bridge and Intercept keep the same per-block history as the passive mode.
+        let history = progress.spy.after(0);
+        let side = |name| {
+            history
+                .chunks
+                .iter()
+                .filter(|chunk| chunk.side == name)
+                .collect::<Vec<_>>()
+        };
+        let (from_a, from_b) = (side("A"), side("B"));
+        assert_eq!(from_a.len(), 1);
+        assert_eq!(from_a[0].bytes, [0, 0x80, 0xff]);
+        assert_eq!(from_a[0].forwarded, Some(3));
+        assert_eq!(from_b[0].bytes, [0xff, 0x0a, 0, 0x0d]);
+        assert_eq!(from_b[0].forwarded, Some(4));
+        assert!(history.chunks.iter().all(|chunk| chunk.received_at_ms > 0));
     }
 
     #[test]
@@ -791,8 +845,214 @@ mod tests {
         let progress = transfer.progress.lock();
         assert_eq!(progress.directions[0].received, 3);
         assert_eq!(progress.directions[0].forwarded, 2);
+        let history = progress.spy.after(0);
+        assert_eq!(history.chunks.len(), 1);
+        assert_eq!(history.chunks[0].bytes, [0, 128, 255]);
+        assert_eq!(history.chunks[0].forwarded, Some(2));
         let fault = progress.fault.as_ref().unwrap();
         assert_eq!((fault.side, fault.operation), ("B", "write"));
+    }
+
+    /// Native interception over two com0com pairs, without hardware:
+    /// `SERIALHUB_COM0COM=COM15,COM26,CNCA0,CNCB0 cargo test ... -- --ignored native_com0com`.
+    /// Order: device-side pair (SerialHub end, simulated device end), then
+    /// program-side pair (SerialHub end, observed program end).
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn native_com0com_interception_forwards_and_shows_both_directions() {
+        use std::io::{Read as _, Write as _};
+
+        let names = std::env::var("SERIALHUB_COM0COM").expect("SERIALHUB_COM0COM not set");
+        let [real, device, program_side, program]: [&str; 4] = names
+            .split(',')
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("four port names");
+        let open = |name: &str| {
+            serialport::new(name, 115200)
+                .timeout(Duration::from_millis(100))
+                .open()
+                .unwrap_or_else(|error| panic!("{name}: {error}"))
+        };
+        let mut device = open(device);
+        let mut program = open(program);
+        let mut state = State::default();
+        let path = std::env::temp_dir().join(format!("serialhub-intercept-{}.jsonl", uuid::Uuid::new_v4()));
+        let started = state
+            .start(
+                SerialConfig::new(real, 115200),
+                SerialConfig::new(program_side, 115200),
+                Mode::Intercept,
+                Some(path.to_string_lossy().into_owned()),
+            )
+            .unwrap();
+        let id = started.id.unwrap();
+        let read_exact = |port: &mut Box<dyn serialport::SerialPort>, count: usize| {
+            let mut received = Vec::new();
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while received.len() < count && std::time::Instant::now() < deadline {
+                let mut buffer = [0; 256];
+                match port.read(&mut buffer) {
+                    Ok(read) => received.extend_from_slice(&buffer[..read]),
+                    Err(error) if error.kind() == io::ErrorKind::TimedOut => {}
+                    Err(error) => panic!("{error}"),
+                }
+            }
+            received
+        };
+        let from_device: Vec<u8> = b"W (1) log\r\n".iter().copied().chain([0, 0x80, 0xff]).collect();
+        let from_program = b"AT+GMR\r\n".to_vec();
+        device.write_all(&from_device).unwrap();
+        assert_eq!(read_exact(&mut program, from_device.len()), from_device);
+        program.write_all(&from_program).unwrap();
+        assert_eq!(read_exact(&mut device, from_program.len()), from_program);
+
+        let snapshot = state.status();
+        assert!(snapshot.running && snapshot.mode == Mode::Intercept);
+        assert_eq!(snapshot.a_to_b.forwarded, from_device.len() as u64);
+        assert_eq!(snapshot.b_to_a.forwarded, from_program.len() as u64);
+        let batch = state.spy_traffic(&id, 0).unwrap();
+        let captured = |side| {
+            batch
+                .chunks
+                .iter()
+                .filter(|chunk| chunk.side == side)
+                .flat_map(|chunk| chunk.bytes.iter().copied())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(captured("A"), from_device);
+        assert_eq!(captured("B"), from_program);
+        assert!(batch
+            .chunks
+            .iter()
+            .all(|chunk| chunk.forwarded == Some(chunk.bytes.len() as u64)));
+        let stopped = state.stop();
+        assert!(!stopped.running);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.lines().next().unwrap().contains("\"intercept\""));
+        let _ = std::fs::remove_file(&path);
+        // Both SerialHub ends are released after stopping.
+        drop(open(real));
+        drop(open(program_side));
+    }
+
+    /// Regression for a closed program side: `SERIALHUB_COM0COM=COM15,COM26,CNCA0,CNCB0
+    /// cargo test ... -- --ignored native_com0com_closed`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn native_com0com_closed_program_side_keeps_the_session() {
+        use std::io::{Read as _, Write as _};
+
+        let names = std::env::var("SERIALHUB_COM0COM").expect("SERIALHUB_COM0COM not set");
+        let [real, device, program_side, program]: [&str; 4] = names
+            .split(',')
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("four port names");
+        let open = |name: &str| {
+            serialport::new(name, 115200)
+                .timeout(Duration::from_millis(100))
+                .open()
+                .unwrap_or_else(|error| panic!("{name}: {error}"))
+        };
+        let mut device = open(device);
+        let mut state = State::default();
+        state
+            .start(
+                SerialConfig::new(real, 115200),
+                SerialConfig::new(program_side, 115200),
+                Mode::Intercept,
+                None,
+            )
+            .unwrap();
+        // Nobody has the program end open: the boot log cannot be delivered.
+        device.write_all(&[0x41; 1024]).unwrap();
+        thread::sleep(Duration::from_millis(800));
+        let snapshot = state.status();
+        assert!(snapshot.running, "session must survive a closed peer");
+        assert!(snapshot.fault.is_none());
+        assert_eq!(snapshot.a_to_b.received, 1024);
+        assert!(snapshot.a_to_b.forwarded < 1024);
+        assert!(snapshot.a_to_b.stalled_writes > 0);
+        // Once the program opens its end, later bytes flow normally.
+        let mut program = open(program);
+        let mut stale = [0; 4096];
+        let _ = program.read(&mut stale);
+        thread::sleep(Duration::from_millis(100));
+        let _ = program.read(&mut stale);
+        let forwarded_before = state.status().a_to_b.forwarded;
+        device.write_all(b"ready\r\n").unwrap();
+        let mut received = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !received.ends_with(b"ready\r\n") && std::time::Instant::now() < deadline {
+            let mut buffer = [0; 256];
+            if let Ok(count) = program.read(&mut buffer) {
+                received.extend_from_slice(&buffer[..count]);
+            }
+        }
+        assert!(received.ends_with(b"ready\r\n"), "{received:?}");
+        assert_eq!(state.status().a_to_b.forwarded, forwarded_before + 7);
+        state.stop();
+    }
+
+    #[test]
+    fn traffic_follows_the_session_id_in_every_mode() {
+        let mut state = State::default();
+        for mode in [Mode::Bridge, Mode::Intercept, Mode::Spy] {
+            state.snapshot = Snapshot {
+                id: Some("current".into()),
+                mode,
+                ..Snapshot::default()
+            };
+            state.spy.push("A", 1, &[1, 2], Some(2));
+            assert_eq!(state.spy_traffic("current", 0).unwrap().chunks.len(), 1);
+            assert_eq!(state.spy_traffic("old", 0).err().as_deref(), Some("bridge_stale"));
+            state.spy = SpyHistory::default();
+        }
+        assert_eq!(
+            serde_json::to_value(Mode::Intercept).unwrap(),
+            serde_json::json!("intercept")
+        );
+    }
+
+    #[test]
+    fn a_stalled_target_discards_the_block_without_ending_the_session() {
+        struct Stalled;
+        impl Write for Stalled {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Ok(0)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let transfer = Arc::new(TransferState::default());
+        transfer.running.store(true, Ordering::Release);
+        let (send, receive) = mpsc::channel();
+        let (worker, start) =
+            spawn_direction(Input(receive), Some(Stalled), transfer.clone(), 0).unwrap();
+        start.send(()).unwrap();
+        send.send(vec![1, 2, 3]).unwrap();
+        send.send(vec![4]).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while transfer.progress.lock().directions[0].stalled_writes < 2 {
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(transfer.running.load(Ordering::Acquire));
+        transfer.running.store(false, Ordering::Release);
+        worker.join().unwrap();
+        drop(send);
+        let progress = transfer.progress.lock();
+        assert!(progress.fault.is_none());
+        assert_eq!(progress.directions[0].received, 4);
+        assert_eq!(progress.directions[0].forwarded, 0);
+        let history = progress.spy.after(0);
+        assert!(history.chunks.iter().all(|chunk| chunk.forwarded == Some(0)));
     }
 
     #[test]

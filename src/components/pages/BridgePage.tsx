@@ -7,14 +7,14 @@ import type { LanguageKey } from "../../i18n/translations";
 import type { SerialPortInfo } from "../../lib/serialPorts";
 import { byteRates, type ByteRates, type ByteSample } from "../../lib/dashboardTelemetry";
 import { formatBytes } from "../../lib/formatters";
-import { startBlocker } from "../../lib/serialTraffic";
+import { looksVirtual, startBlocker, type PortIdentity } from "../../lib/serialTraffic";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { CollapsibleSidebar } from "../layout/CollapsibleSidebar";
 import { SpyTraffic } from "./SpyTraffic";
 import { useActivityStatusStore } from "../../stores/activityStatusStore";
 import { bridgeIndicator } from "../../lib/activityIndicators";
 
-type Mode = "bridge" | "spy";
+type Mode = "bridge" | "intercept" | "spy";
 
 interface PortSettings {
   portName: string;
@@ -28,6 +28,8 @@ interface PortSettings {
 interface Direction {
   received: number;
   forwarded: number;
+  /** Blocos que o destino não aceitou a tempo (porta fechada ou sem leitura); a sessão continua. */
+  stalled_writes?: number;
 }
 
 interface BridgeSnapshot {
@@ -47,20 +49,33 @@ const COMMON_BAUD_RATES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 92
 const button = "rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-500 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800";
 const field = "w-full min-w-0 rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-500 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100";
 
+type BridgePortInfo = SerialPortInfo & PortIdentity;
+interface VirtualPortEnd { port_name: string; pair: number; end: "A" | "B" }
+
 function BridgePort({ side, value, ports, disabled, mode, onChange }: {
-  side: "A" | "B"; value: PortSettings; ports: SerialPortInfo[]; disabled: boolean; mode: Mode;
+  side: "A" | "B"; value: PortSettings; ports: BridgePortInfo[]; disabled: boolean; mode: Mode;
   onChange: (value: PortSettings) => void;
 }) {
   const { t } = useLanguage();
   const legendId = `bridge-port-${side}`;
+  const hintId = `bridge-port-${side}-hint`;
+  const intercept = mode === "intercept";
+  const legend: LanguageKey = intercept
+    ? (side === "A" ? "intercept_port_device" : "intercept_port_program")
+    : (side === "A" ? "bridge_port_a" : "bridge_port_b");
+  // Indício apenas: tipo desconhecido não prova que a porta é real ou virtual.
+  const notVirtual = intercept && side === "B" && value.portName !== ""
+    && !looksVirtual(ports.find(port => port.port_name === value.portName));
   return (
     <fieldset disabled={disabled} aria-labelledby={legendId} className="min-w-0 space-y-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
-      <legend id={legendId} className="px-1 text-xs font-semibold">{t(side === "A" ? "bridge_port_a" : "bridge_port_b")}</legend>
-      <select aria-labelledby={legendId} className={field} value={value.portName} onChange={event => onChange({ ...value, portName: event.target.value })}>
+      <legend id={legendId} className="px-1 text-xs font-semibold">{t(legend)}</legend>
+      <select aria-labelledby={legendId} aria-describedby={notVirtual ? hintId : undefined} className={field} value={value.portName} onChange={event => onChange({ ...value, portName: event.target.value })}>
         <option value="">{t("bridge_select_port")}</option>
         {value.portName && !ports.some(port => port.port_name === value.portName) && <option value={value.portName}>{value.portName}</option>}
-        {ports.map(port => <option key={port.port_name} value={port.port_name}>{[port.port_name, port.product].filter(Boolean).join(" · ")}</option>)}
+        {ports.map(port => <option key={port.port_name} value={port.port_name}>{[port.port_name,
+          port.virtual_pair ? t("bridge_virtual_end").replace("{pair}", String(port.virtual_pair.pair)).replace("{end}", port.virtual_pair.end) : port.product].filter(Boolean).join(" · ")}</option>)}
       </select>
+      {notVirtual && <p id={hintId} className="text-xs text-amber-800 dark:text-amber-300">{t("intercept_not_virtual")}</p>}
       <label className="block space-y-1 text-xs">
         <span>{t("baud_rate")}</span>
         <input className={field} type="number" list="bridge-baud-rates" min={1} max={4294967295} step={1} value={value.baudRate || ""} onChange={event => onChange({ ...value, baudRate: Number(event.target.value) })} />
@@ -77,7 +92,7 @@ function BridgePort({ side, value, ports, disabled, mode, onChange }: {
           <label className="col-span-2">{t("parity")}<select className={field} value={value.parity} onChange={event => onChange({ ...value, parity: event.target.value })}>
             <option value="None">{t("opt_none")}</option><option value="Even">{t("opt_even")}</option><option value="Odd">{t("opt_odd")}</option>
           </select></label>
-          {mode === "bridge" && <label className="col-span-2">{t("flow")}<select className={field} value={value.flowControl} onChange={event => onChange({ ...value, flowControl: event.target.value })}>
+          {mode !== "spy" && <label className="col-span-2">{t("flow")}<select className={field} value={value.flowControl} onChange={event => onChange({ ...value, flowControl: event.target.value })}>
             <option value="None">{t("opt_none")}</option><option value="Hardware">{t("opt_hardware")}</option>
           </select></label>}
         </div>
@@ -98,7 +113,7 @@ const errors = {
 export function BridgePage({ visible, showPorts }: { visible: boolean; showPorts: boolean }) {
   const { t, language } = useLanguage();
   const serialConnected = useSettingsStore(state => state.connected);
-  const [ports, setPorts] = useState<SerialPortInfo[]>([]);
+  const [ports, setPorts] = useState<BridgePortInfo[]>([]);
   const [a, setA] = useState(defaults);
   const [b, setB] = useState(defaults);
   const [snapshot, setSnapshot] = useState<BridgeSnapshot>();
@@ -117,7 +132,16 @@ export function BridgePage({ visible, showPorts }: { visible: boolean; showPorts
   async function refresh() {
     setRefreshing(true);
     try {
-      setPorts(await invoke<SerialPortInfo[]>("list_ports"));
+      // Sem a consulta de pares (outro sistema, falha de WMI), as portas seguem listadas sem o indício.
+      const [listed, pairs] = await Promise.all([
+        invoke<SerialPortInfo[]>("list_ports"),
+        invoke<VirtualPortEnd[]>("virtual_serial_ports").catch(() => [] as VirtualPortEnd[]),
+      ]);
+      const byName = new Map(pairs.map(item => [item.port_name.toUpperCase(), item]));
+      setPorts(listed.map(port => {
+        const item = byName.get(port.port_name.toUpperCase());
+        return item ? { ...port, virtual_pair: { pair: item.pair, end: item.end } } : port;
+      }));
     } catch (cause) {
       setError(String(cause));
     } finally {
@@ -205,10 +229,13 @@ export function BridgePage({ visible, showPorts }: { visible: boolean; showPorts
   const duplicate = Boolean(a.portName && a.portName === b.portName);
   const blocker = startBlocker({
     statusKnown: snapshot !== undefined, serialConnected,
-    available: ports.map(port => port.port_name), a, b,
+    available: ports.map(port => port.port_name), a, b, ports,
   });
+  const sideName = (side: "A" | "B", value: Mode): LanguageKey => value === "intercept"
+    ? (side === "A" ? "intercept_side_device" : "intercept_side_program")
+    : (side === "A" ? "bridge_port_a" : "bridge_port_b");
   const blockerText = blocker && ("side" in blocker
-    ? `${t(blocker.side === "A" ? "bridge_port_a" : "bridge_port_b")}: ${t(blocker.key)}`
+    ? `${t(sideName(blocker.side, mode))}: ${t(blocker.key)}`
     : t(blocker.key));
   const errorLabel = error === undefined ? undefined
     : Object.prototype.hasOwnProperty.call(errors, error) ? t(errors[error as keyof typeof errors])
@@ -223,8 +250,26 @@ export function BridgePage({ visible, showPorts }: { visible: boolean; showPorts
   useEffect(() => () => useActivityStatusStore.getState().setIndicator("bridge", null), []);
   const disabled = running || Boolean(working);
   const portSummary = (value: PortSettings) => value.portName ? `${value.portName} · ${value.baudRate || "?"}` : "—";
-  const modeTitle = (value: Mode): LanguageKey => value === "spy" ? "spy_title" : "bridge_title";
+  const modeTitle = (value: Mode): LanguageKey => value === "spy" ? "spy_title" : value === "intercept" ? "intercept_title" : "bridge_title";
+  const actionLabel = (value: Mode, action: "start" | "stop"): LanguageKey => value === "spy"
+    ? (action === "start" ? "spy_start" : "spy_stop")
+    : value === "intercept" ? (action === "start" ? "intercept_start" : "intercept_stop")
+    : (action === "start" ? "bridge_start" : "bridge_stop");
+  const stateLabel = (value: Mode, active: boolean): LanguageKey => value === "spy"
+    ? (active ? "spy_active" : "spy_stopped")
+    : value === "intercept" ? (active ? "intercept_active" : "intercept_stopped")
+    : (active ? "bridge_active" : "bridge_stopped");
+  const setupHint: LanguageKey = mode === "spy" ? "spy_setup_hint" : mode === "intercept" ? "intercept_setup_hint" : "bridge_setup_hint";
   const previousSession = current && !running && current.mode !== mode;
+  // Origem de cada sentido; na Interceptação, A é o dispositivo e B o lado do programa.
+  const sourceLabel = (side: "A" | "B") => {
+    const port = side === "A" ? current?.port_a : current?.port_b;
+    return shownMode === "intercept" ? `${t(sideName(side, shownMode))} · ${port ?? ""}` : port ?? "";
+  };
+  const directionTitle = (side: "A" | "B") => {
+    if (shownMode === "spy") return sourceLabel(side);
+    return `${sourceLabel(side)} → ${sourceLabel(side === "A" ? "B" : "A")}`;
+  };
   const formatRate = (value: number | undefined) => value === undefined ? "—" : `${formatBytes(value)}/s`;
 
   return (
@@ -246,16 +291,16 @@ export function BridgePage({ visible, showPorts }: { visible: boolean; showPorts
           <div className="min-w-0">
             <h1 className="flex items-center gap-2 text-lg font-semibold"><ArrowRightLeft size={22} className="text-violet-600 dark:text-violet-400" aria-hidden="true" />{t(modeTitle(mode))}</h1>
             <p className="mt-1 break-all font-mono text-xs text-slate-600 dark:text-slate-400">
-              <span className="sr-only">{t("bridge_config_summary")}: </span>A: {portSummary(a)} {mode === "spy" ? "·" : "↔"} B: {portSummary(b)}
+              <span className="sr-only">{t("bridge_config_summary")}: </span>{mode === "intercept" ? t("intercept_side_device") : "A"}: {portSummary(a)} {mode === "spy" ? "·" : "↔"} {mode === "intercept" ? t("intercept_side_program") : "B"}: {portSummary(b)}
             </p>
           </div>
           {running
-            ? <button type="button" className={button} disabled={Boolean(working)} onClick={() => void run("stop")}>{t(working === "stop" ? "bridge_stopping" : mode === "spy" ? "spy_stop" : "bridge_stop")}</button>
-            : <button type="button" aria-describedby={blocker ? "bridge-blocker" : undefined} className={`${button} border-violet-700 bg-violet-700 text-white hover:bg-violet-800 dark:border-violet-600 dark:bg-violet-700 dark:hover:bg-violet-800`} disabled={Boolean(blocker) || Boolean(working)} onClick={() => void run("start")}>{t(working === "start" ? "bridge_starting" : mode === "spy" ? "spy_start" : "bridge_start")}</button>}
+            ? <button type="button" className={button} disabled={Boolean(working)} onClick={() => void run("stop")}>{t(working === "stop" ? "bridge_stopping" : actionLabel(mode, "stop"))}</button>
+            : <button type="button" aria-describedby={blocker ? "bridge-blocker" : undefined} className={`${button} border-violet-700 bg-violet-700 text-white hover:bg-violet-800 dark:border-violet-600 dark:bg-violet-700 dark:hover:bg-violet-800`} disabled={Boolean(blocker) || Boolean(working)} onClick={() => void run("start")}>{t(working === "start" ? "bridge_starting" : actionLabel(mode, "start"))}</button>}
         </header>
         <fieldset disabled={disabled} className="flex flex-wrap gap-2">
           <legend className="sr-only">{t("bridge_mode")}</legend>
-          {(["bridge", "spy"] as const).map(option => (
+          {(["intercept", "bridge", "spy"] as const).map(option => (
             <label key={option} className={`${button} inline-flex cursor-pointer items-center gap-2 ${mode === option ? "border-violet-600 bg-violet-50 font-bold text-violet-800 dark:border-violet-400 dark:bg-violet-950 dark:text-violet-200" : "font-medium"}`}>
               <input type="radio" name="serial-workspace-mode" checked={mode === option} onChange={() => { setMode(option); setError(undefined); }} className="accent-violet-600" />
               {t(modeTitle(option))}
@@ -277,11 +322,12 @@ export function BridgePage({ visible, showPorts }: { visible: boolean; showPorts
           </div>
         )}
         {statusError && <p role="alert" className="text-sm text-amber-800 dark:text-amber-300">{t("bridge_status_failed")}</p>}
-        {(mode === "spy" || !current) && <p className="text-sm text-slate-600 dark:text-slate-400">{t(mode === "spy" ? "spy_setup_hint" : "bridge_setup_hint")}</p>}
+        {(mode !== "bridge" || !current) && <p className="text-sm text-slate-600 dark:text-slate-400">{t(setupHint)}</p>}
+        {mode === "intercept" && <p className="text-xs text-amber-800 dark:text-amber-300">{t("intercept_limits")}</p>}
         {current && (
           <section className="space-y-3" aria-label={t(modeTitle(shownMode))}>
             <div className="flex flex-wrap items-baseline gap-2">
-              <span role="status" className={`rounded-full px-2 py-1 text-xs font-semibold ${running ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"}`}>{t(shownMode === "spy" ? (running ? "spy_active" : "spy_stopped") : (running ? "bridge_active" : "bridge_stopped"))}</span>
+              <span role="status" className={`rounded-full px-2 py-1 text-xs font-semibold ${running ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"}`}>{t(stateLabel(shownMode, running))}</span>
               <span className="break-all font-mono text-sm">{current.port_a} {shownMode === "spy" ? "·" : "↔"} {current.port_b}</span>
               {previousSession && <span className="text-xs text-slate-600 dark:text-slate-400">{t("bridge_last_session")} · {t(modeTitle(shownMode))}</span>}
             </div>
@@ -298,24 +344,28 @@ export function BridgePage({ visible, showPorts }: { visible: boolean; showPorts
             )}
             <div className="grid gap-3 lg:grid-cols-2">
               {([
-                { key: "a", title: shownMode === "spy" ? current.port_a : `${current.port_a} → ${current.port_b}`, counts: current.a_to_b, rate: rates?.tx },
-                { key: "b", title: shownMode === "spy" ? current.port_b : `${current.port_b} → ${current.port_a}`, counts: current.b_to_a, rate: rates?.rx },
+                { key: "a", title: directionTitle("A"), counts: current.a_to_b, rate: rates?.tx },
+                { key: "b", title: directionTitle("B"), counts: current.b_to_a, rate: rates?.rx },
               ]).map(({ key, title, counts, rate }) => {
                 const notForwarded = counts.received - counts.forwarded;
+                const stalled = counts.stalled_writes ?? 0;
                 return (
                   <article key={key} className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
                     <h2 className="break-all font-mono text-sm font-semibold text-violet-700 dark:text-violet-300">{title}</h2>
                     <dl className="grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-400">
                       <div><dt>{t("bridge_received")}</dt><dd className="mt-1 font-mono text-lg text-slate-900 dark:text-slate-100">{counts.received.toLocaleString(language)}</dd></div>
                       <div><dt>{t("bridge_rate")}</dt><dd className="mt-1 font-mono text-lg text-slate-900 dark:text-slate-100">{running ? formatRate(rate) : "—"}</dd></div>
-                      {shownMode === "bridge" && <div><dt>{t("bridge_forwarded")}</dt><dd className="mt-1 font-mono text-lg text-slate-900 dark:text-slate-100">{counts.forwarded.toLocaleString(language)}</dd></div>}
-                      {shownMode === "bridge" && <div><dt>{t("bridge_not_forwarded")}</dt><dd className={`mt-1 font-mono text-lg ${notForwarded > 0 ? "text-amber-800 dark:text-amber-300" : "text-slate-900 dark:text-slate-100"}`}>{notForwarded.toLocaleString(language)}</dd></div>}
+                      {shownMode !== "spy" && <div><dt>{t("bridge_forwarded")}</dt><dd className="mt-1 font-mono text-lg text-slate-900 dark:text-slate-100">{counts.forwarded.toLocaleString(language)}</dd></div>}
+                      {shownMode !== "spy" && <div><dt>{t("bridge_not_forwarded")}</dt><dd className={`mt-1 font-mono text-lg ${notForwarded > 0 ? "text-amber-800 dark:text-amber-300" : "text-slate-900 dark:text-slate-100"}`}>{notForwarded.toLocaleString(language)}</dd></div>}
                     </dl>
+                    {shownMode !== "spy" && stalled > 0 && <p role="status" className="text-xs text-amber-800 dark:text-amber-300">
+                      {t("bridge_stalled").replace("{count}", stalled.toLocaleString(language))}</p>}
                   </article>
                 );
               })}
             </div>
-            {shownMode === "spy" && current.id && <SpyTraffic key={current.id} id={current.id} running={running} visible={visible} portA={current.port_a} portB={current.port_b} />}
+            {current.id && <SpyTraffic key={current.id} id={current.id} running={running} visible={visible}
+              portA={sourceLabel("A")} portB={sourceLabel("B")} />}
           </section>
         )}
       </div>

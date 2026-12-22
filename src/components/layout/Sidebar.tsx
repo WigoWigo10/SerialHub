@@ -20,7 +20,7 @@ import { useLanguage } from "../../hooks/useLanguage";
 import { connectionAction } from "../../lib/serialActions";
 import { listenSafely } from "../../lib/serialPresentation";
 import toast from "react-hot-toast";
-import { SerialPortInfo as SerialPort, serialPortPresentation } from "../../lib/serialPorts";
+import { SerialPortInfo as SerialPort, serialPortPresentation, splitVirtualPorts, type VirtualPortEnd } from "../../lib/serialPorts";
 import { hasUsbVendorId, loadUsbIdCatalog, type UsbIdCatalog } from "../../lib/usbIds";
 import { Tooltip } from "../ui/Tooltip";
 import { HelpButton } from "../ui/HelpButton";
@@ -41,8 +41,10 @@ function portIcon(type: string) {
   return <HelpCircle size={18} />;
 }
 
-function PortButton({ port, activePort, onConnect, t, disabled, usbCatalog }: {
+function PortButton({ port, activePort, onConnect, t, disabled, usbCatalog, virtualLabel }: {
   disabled?: boolean;
+  /** Descrição de uma ponta de par virtual confirmada pelo ID do dispositivo. */
+  virtualLabel?: string;
   port: SerialPort;
   activePort: string | null;
   onConnect: (name: string) => void;
@@ -50,7 +52,10 @@ function PortButton({ port, activePort, onConnect, t, disabled, usbCatalog }: {
   usbCatalog?: UsbIdCatalog;
 }) {
   const isActive = activePort === port.port_name;
-  const presentation = serialPortPresentation(port, t, usbCatalog);
+  const base = serialPortPresentation(port, t, usbCatalog);
+  const presentation = virtualLabel
+    ? { ...base, label: t("virtual_pairs"), description: virtualLabel }
+    : base;
 
   return (
     <Tooltip side="right" text={[
@@ -101,6 +106,17 @@ export function Sidebar() {
   const controlsId = useId();
 
   const [ports, setPorts] = useState<SerialPort[]>([]);
+  const [virtualEnds, setVirtualEnds] = useState<VirtualPortEnd[]>([]);
+  const [showVirtualPorts, setShowVirtualPorts] = useState(true);
+  // Pares com0com são consultados a cada nova lista; a última resposta vence.
+  // Falha na consulta (WMI, outro sistema) deixa as portas em "outros".
+  useEffect(() => {
+    let current = true;
+    invoke<VirtualPortEnd[]>("virtual_serial_ports")
+      .then(ends => { if (current) setVirtualEnds(ends); })
+      .catch(() => { if (current) setVirtualEnds([]); });
+    return () => { current = false; };
+  }, [ports]);
   const [usbCatalog, setUsbCatalog] = useState<UsbIdCatalog>();
   const needsUsbCatalog = ports.some(port => port.port_type === "USB" && hasUsbVendorId(port.vid));
   useEffect(() => {
@@ -223,6 +239,8 @@ export function Sidebar() {
   const labelClass =
     "text-xs text-slate-600 dark:text-slate-400 font-bold tracking-wide";
   const showRefreshFeedback = scanning || refreshFeedback;
+  const { virtual: virtualPorts, others: virtualSplitRest } = splitVirtualPorts(ports, virtualEnds);
+  const otherPorts = virtualSplitRest.filter(p => p.port_type !== "USB");
 
   return (
     <aside className="w-full h-full bg-white dark:bg-slate-900 flex flex-col overflow-hidden">
@@ -458,8 +476,49 @@ export function Sidebar() {
           />
         ))}
 
+        {/* Virtual pairs: only ports whose device ID identifies a com0com end */}
+        {virtualPorts.length > 0 && (
+          <div className="mt-2">
+            <button
+              onClick={() => setShowVirtualPorts(v => !v)}
+              aria-expanded={showVirtualPorts}
+              aria-controls={`${controlsId}-virtual-ports`}
+              className="w-full flex items-center justify-between px-2 py-1 text-xs text-slate-500 dark:text-slate-400 uppercase tracking-widest border-b border-slate-200 dark:border-slate-800/50 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
+            >
+              <span>{t("virtual_pairs")}</span>
+              <div className="flex items-center gap-1">
+                <span className="bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 rounded-full px-1.5 py-0.5 text-xs font-bold">
+                  {virtualPorts.length}
+                </span>
+                <ChevronDown
+                  size={12}
+                  className={`transition-transform duration-200 ${showVirtualPorts ? "rotate-180" : ""}`}
+                />
+              </div>
+            </button>
+
+            <div id={`${controlsId}-virtual-ports`} className="serial-disclosure" data-expanded={showVirtualPorts}
+              {...(!showVirtualPorts && { inert: "" })}>
+              <div className="overflow-hidden">
+                <div className="pt-1 space-y-1">
+                  {virtualPorts.map(entry => (
+                    <PortButton
+                      key={entry.port.port_name}
+                      port={entry.port}
+                      activePort={activePort} disabled={serialOperationPending}
+                      onConnect={handleConnect}
+                      t={t}
+                      virtualLabel={t("virtual_port_desc").replace("{pair}", String(entry.pair)).replace("{end}", entry.end).replace("{peer}", entry.peer ?? "?")}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Other Ports (Native / Unknown / Bluetooth; legacy labels preserved) */}
-        {ports.filter(p => p.port_type !== "USB").length > 0 && (
+        {otherPorts.length > 0 && (
           <div className="mt-2">
             <button
               onClick={() => setShowOtherPorts(v => !v)}
@@ -470,7 +529,7 @@ export function Sidebar() {
               <span>{t("other_devices")}</span>
               <div className="flex items-center gap-1">
                 <span className="bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 rounded-full px-1.5 py-0.5 text-xs font-bold">
-                  {ports.filter(p => p.port_type !== "USB").length}
+                  {otherPorts.length}
                 </span>
                 <ChevronDown
                   size={12}
@@ -483,7 +542,7 @@ export function Sidebar() {
               {...(!showOtherPorts && { inert: "" })}>
               <div className="overflow-hidden">
                 <div className="pt-1 space-y-1">
-                  {ports.filter(p => p.port_type !== "USB").map((port) => (
+                  {otherPorts.map((port) => (
                     <PortButton
                       key={port.port_name}
                       port={port}

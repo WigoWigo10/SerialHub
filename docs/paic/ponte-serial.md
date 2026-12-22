@@ -33,3 +33,43 @@ Os testes no Ubuntu via WSL2 compararam os bytes dos arquivos JSONL com os envia
 ## Continuidade
 
 A linha do tempo da ponte ativa fica para a próxima etapa. O ensaio de bancada deve usar duas portas físicas autorizadas para conferir o comportamento com o driver e o hardware.
+
+## Interceptação de porta usada por outro programa (2026-12-22)
+
+**Problema:** no Windows, uma porta COM aceita um único programa aberto por vez. Com a COM58 já aberta por outro programa, a abertura pelo SerialHub falhou com "Acesso negado". O modo então chamado "Spy passivo" não resolve esse caso: ele lê duas portas livres ligadas por derivação aos fios TX e RX. Além disso, a Ponte não mostrava o tráfego, só contadores.
+
+**Solução:**
+
+- Novo modo **Interceptação** (`mode: "intercept"` em `bridge_start`), que usa o mesmo encaminhamento da Ponte. A é a porta real do dispositivo; B é a ponta de um par virtual (ex.: com0com COM20 ⇄ COM21) cuja outra ponta é aberta pelo programa observado. Rótulos, sentidos ("Dispositivo → Programa") e a lista de tráfego usam esses papéis.
+- O histórico de blocos passa a ser preenchido também na Ponte e na Interceptação. Cada bloco traz `forwarded`, a quantidade de bytes aceita pelo outro lado (`null` na escuta). A tela sinaliza blocos encaminhados só em parte. `spy_traffic` aceita qualquer modo e continua exigindo o identificador da sessão atual.
+- O início é recusado quando as duas portas são pontas opostas do mesmo par com0com, o que faria os bytes circularem. Uma porta do lado do programa sem indício de par virtual gera apenas aviso. Tipo desconhecido não é tratado como virtual.
+- Com o com0com instalado, a enumeração do núcleo devolve as portas do par sem fabricante nem produto, e o nome amigável de uma ponta renomeada (`com0com - serial port emulator (COM15)`) não informa o par. O par passa a ser lido na camada Tauri pelo novo comando `virtual_serial_ports`. Ele consulta via WMI o ID do dispositivo (`COM0COM\PORT\CNCA1` → COM15, par 1, ponta A) e não abre portas. O núcleo e a CLI não mudaram. O seletor mostra "COM15 · par virtual 1 (A)". Se a consulta falhar, as portas continuam listadas sem o indício.
+- "Spy passivo" foi renomeado para **Escuta por derivação**, e a atividade "Spy / Bridge" para **Ponte / Escuta** (pt/en/es). O texto de ajuda indica que a escuta não alcança uma porta aberta por outro programa.
+
+**Limites:** DTR/RTS e mudanças de velocidade feitas pelo programa no lado virtual não são repassados ao dispositivo; cada lado usa a velocidade configurada no SerialHub. A ponte acrescenta atraso, que não foi medido. O histórico da tela continua limitado a 96 blocos no backend e 48 na tela; para rajadas longas, a recomendação é gravar em JSONL. A instalação do com0com é feita pelo usuário; nenhum driver foi instalado.
+
+**Verificação (Windows 11):**
+
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib serial_bridge`: 6/6. Os testes conferem o histórico na Ponte com `forwarded` por bloco, o prefixo aceito em escrita parcial e a consulta por identificador nos três modos. Os testes `native_pty` dependem de Linux e não foram executados nesta etapa.
+- `node --test tests/*.test.mjs`: 251/251, incluindo indícios de par virtual e bloqueio do laço.
+- `npx tsc --noEmit`, `npm run build` e `cargo check --locked --manifest-path src-tauri/Cargo.toml` passaram.
+- No Chromium com IPC simulado e um par com0com fictício: papéis e sentidos, bloqueio COM20 ⇄ COM21, aviso de porta não virtual, início com `mode: "intercept"`, tráfego dos dois lados com marcação de encaminhamento parcial, encerramento, e textos dos modos Ponte e Escuta.
+- Antes da mudança, a COM58 (CH343 com ESP32) foi lida pela CLI por 10 s, sem transmissão: 153 bytes de log ESP-IDF e porta liberada ao final. Com a porta aberta por outro programa, a abertura retornou "Acesso negado".
+
+**Ensaio com com0com (Windows 11, com0com instalado pelo usuário, pares CNCA0 ⇄ CNCB0 e COM15 ⇄ COM26):**
+
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib native_wmi -- --ignored`: a consulta WMI encontrou os dois pares com as duas pontas.
+- `SERIALHUB_COM0COM=COM15,COM26,CNCA0,CNCB0 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib native_com0com -- --ignored`: a sessão de Interceptação do backend ligou COM15 (lado do dispositivo) a CNCA0 (lado do programa). Os bytes escritos em COM26, com `00 80 FF`, chegaram intactos em CNCB0 e a resposta voltou. Contadores e histórico conferiram nos dois sentidos com `forwarded` igual ao bloco. O JSONL registrou `mode: "intercept"`, e as duas portas do SerialHub foram liberadas ao parar.
+- Esse ensaio usa apenas pares virtuais. Não comprova temporização nem sinais de um dispositivo físico.
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml`: 72 aprovados, 5 ignorados (nativos/Linux).
+- `node --test tests/*.test.mjs`: 252/252.
+
+**Ensaio na interface Tauri com o ESP32-C6 (COM58, CH343):** a Interceptação entre COM58 e COM15 recebeu o log de boot do dispositivo. A sessão foi encerrada com `B · write zero`: 1.025 bytes recebidos e 15 encaminhados. A captura começou com `rst:0x1 (POWERON)`, o que indica que a placa reiniciou ao abrir a porta, provavelmente por DTR/RTS do driver; o SerialHub não aciona essas linhas.
+
+**Causa e correção:** reproduzido sem hardware com `COM15 ⇄ CNCA0` e nenhum programa na CNCB0, com o mesmo resultado (1.025/15, `write zero`). Com a outra ponta do par fechada, o com0com aceita poucos bytes e as escritas seguintes não são aceitas no timeout de 50 ms. Mudança de contrato: na Ponte e na Interceptação, escrita que aceita zero bytes ou expira (`WriteZero`, `TimedOut`, `WouldBlock`) deixa de encerrar a sessão. O restante do bloco é descartado e contado em "Recebidos e não encaminhados", e cada ocorrência incrementa `stalled_writes` no sentido correspondente. A tela avisa que o destino não está lendo. Os demais erros de escrita continuam encerrando a sessão com o prefixo aceito contabilizado.
+
+**Verificação da correção:** teste de unidade com destino que aceita zero bytes (a sessão continua, sem falha, `forwarded` 0 em cada bloco); `SERIALHUB_COM0COM=COM15,COM26,CNCA0,CNCB0 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib native_com0com -- --ignored --test-threads=1`: 2/2. O teste com o programa fechado confirma que a sessão sobrevive e que, depois de abrir a CNCB0, os bytes seguintes chegam inteiros. Os testes nativos usam as mesmas portas e devem rodar com `--test-threads=1`. `cargo test --locked --manifest-path src-tauri/Cargo.toml`: 73 aprovados, 6 ignorados; `node --test tests/*.test.mjs`: 252/252; `npm run build` ok.
+
+**Pendente:** repetir o ensaio na interface Tauri com o programa observado aberto na COM26 antes de iniciar a Interceptação.
+
+**Portas virtuais na barra lateral do Monitor Serial:** as pontas com0com apareciam em "Outros Dispositivos", recolhido por padrão, porque o núcleo as lista como tipo desconhecido. A barra lateral agora consulta `virtual_serial_ports` sempre que a lista de portas muda e mostra a seção recolhível **Pares virtuais** (aberta por padrão), com cada porta como "com0com · par 1 (A) ⇄ COM26". Só saem de "Outros Dispositivos" as portas confirmadas pelo ID do dispositivo; tipo desconhecido sem essa evidência continua lá, e o objeto da porta não é alterado. A varredura de portas (`scanPorts`) não mudou, preservando o teste de ordem das respostas. Verificação: `node --test tests/*.test.mjs` 253/253, com novo teste de separação e apresentação; Chromium com IPC simulado reproduzindo a lista desta máquina (4 portas em Pares virtuais, 7 em Outros, recolher com `aria-expanded`/`inert`).

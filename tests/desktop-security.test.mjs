@@ -35,6 +35,10 @@ test('native capabilities are limited to the local main webview', async () => {
     'core:event:allow-unlisten',
     'dialog:allow-open',
     'dialog:allow-save',
+    // Trigger notifications only: no channels, scheduling or listeners.
+    'notification:allow-is-permission-granted',
+    'notification:allow-request-permission',
+    'notification:allow-notify',
     {
       identifier: 'opener:allow-open-url',
       allow: [{ url: 'https://github.com/WigoWigo10/SerialHub' }],

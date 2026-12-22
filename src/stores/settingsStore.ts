@@ -6,6 +6,7 @@ import type { SerialRecordingState } from '../lib/serialConnection';
 import type { SerialParameters, LineEnding } from '../lib/serialActions';
 import type { SerialMacro } from '../lib/serialMacros';
 import type { HighlightRule } from '../lib/terminalHighlight';
+import type { TriggerFire, TriggerRule } from '../lib/serialTriggers';
 
 /** Aceita só um estado de reconexão bem formado vindo do backend. */
 export function reconnectState(value: unknown): SerialReconnectState | null {
@@ -86,6 +87,19 @@ interface SettingsState {
   /** Regras de destaque do terminal; validadas na leitura (`sanitizeHighlightRules`). */
   highlightRules: HighlightRule[];
   setHighlightRules: (rules: HighlightRule[]) => void;
+  /** Gatilhos; validados na leitura (`sanitizeTriggerRules`). */
+  triggers: TriggerRule[];
+  setTriggers: (rules: TriggerRule[]) => void;
+  /** Interruptor geral, lembrado entre sessões do app. */
+  triggersEnabled: boolean;
+  setTriggersEnabled: (enabled: boolean) => void;
+  /** Últimos disparos (não persistidos) e total da sessão Serial atual. */
+  triggerLog: TriggerFire[];
+  triggerSessionFires: number;
+  recordTriggerFire: (fire: TriggerFire, limit: number) => void;
+  resetTriggerSession: () => void;
+  /** Incrementado quando um gatilho pede para pausar a rolagem do terminal. */
+  scrollPauseRequest: number;
   macrosOpen: boolean;
   setMacrosOpen: (open: boolean) => void;
 
@@ -162,6 +176,18 @@ export const useSettingsStore = create<SettingsState>()(
       setMacros: (macros) => set({ macros }),
       highlightRules: [],
       setHighlightRules: (highlightRules) => set({ highlightRules }),
+      triggers: [],
+      setTriggers: (triggers) => set({ triggers }),
+      triggersEnabled: true,
+      setTriggersEnabled: (triggersEnabled) => set({ triggersEnabled }),
+      triggerLog: [],
+      triggerSessionFires: 0,
+      recordTriggerFire: (fire, limit) => set(state => ({
+        triggerLog: [fire, ...state.triggerLog].slice(0, limit),
+        triggerSessionFires: state.triggerSessionFires + 1,
+      })),
+      resetTriggerSession: () => set({ triggerSessionFires: 0 }),
+      scrollPauseRequest: 0,
       macrosOpen: false,
       setMacrosOpen: (macrosOpen) => set({ macrosOpen }),
 
@@ -267,6 +293,8 @@ export const useSettingsStore = create<SettingsState>()(
         terminalFontSize: state.terminalFontSize,
         macros: state.macros,
         highlightRules: state.highlightRules,
+        triggers: state.triggers,
+        triggersEnabled: state.triggersEnabled,
         autoReconnect: state.autoReconnect,
         macrosOpen: state.macrosOpen,
         isSidebarOpen: state.isSidebarOpen,
@@ -280,6 +308,7 @@ export const useSettingsStore = create<SettingsState>()(
           activityMode: restorableMode(saved.activityMode),
           highContrast: typeof saved.highContrast === 'boolean' ? saved.highContrast : null,
           autoReconnect: typeof saved.autoReconnect === 'boolean' ? saved.autoReconnect : current.autoReconnect,
+          triggersEnabled: typeof saved.triggersEnabled === 'boolean' ? saved.triggersEnabled : current.triggersEnabled,
           systemPrefersContrast: current.systemPrefersContrast,
         };
       },

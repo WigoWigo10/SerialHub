@@ -66,6 +66,7 @@ pub fn run() {
     let (failures, failure_receiver) = std::sync::mpsc::channel();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .manage(SerialState {
             session: Arc::new(Mutex::new(serial_session::SerialSession::default())),

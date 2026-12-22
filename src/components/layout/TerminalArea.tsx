@@ -14,7 +14,8 @@ import {
   ZoomIn, 
   Wifi, 
   Unplug,
-  Search
+  Search,
+  Zap
 } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
 import { useSettingsStore, clampTerminalFont, DISPLAY_DEFAULTS } from "../../stores/settingsStore";
@@ -98,6 +99,8 @@ export function TerminalArea() {
   const { t } = useLanguage();
   const serialSessionId = useSettingsStore(state => state.serialSessionId);
   const reconnectingPort = useSettingsStore(state => state.serialReconnecting?.port_name ?? null);
+  const triggerFires = useSettingsStore(state => state.triggerSessionFires);
+  const scrollPauseRequest = useSettingsStore(state => state.scrollPauseRequest);
   const terminalRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -208,6 +211,12 @@ export function TerminalArea() {
   useEffect(() => { showTimestampRef.current = showTimestamp; }, [showTimestamp]);
   useEffect(() => { viewModeRef.current = viewMode; }, [viewMode]);
   useEffect(() => { localEchoRef.current = localEcho; }, [localEcho]);
+  // A trigger asked to stop following new output; the scroll button resumes it.
+  useEffect(() => {
+    if (!scrollPauseRequest) return;
+    isUserAtBottomRef.current = false;
+    setShowScrollBtn(true);
+  }, [scrollPauseRequest]);
 
   const getTimeBadge = () => `\x1b[2m[${formatTimeBadge(new Date())}]\x1b[0m `;
 
@@ -509,6 +518,12 @@ export function TerminalArea() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {triggerFires > 0 && (
+            <span className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300"
+              title={t("trigger_session_count")} aria-label={`${t("trigger_session_count")}: ${triggerFires}`}>
+              <Zap size={12} aria-hidden="true" />{triggerFires}
+            </span>
+          )}
           <SerialRecordButton />
           <button type="button" aria-pressed={searchOpen} aria-label={t("terminal_search")} title={`${t("terminal_search")} (Ctrl+F)`}
             onClick={() => searchOpen ? closeSearch() : openSearch()}

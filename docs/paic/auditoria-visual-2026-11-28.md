@@ -556,3 +556,20 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
 **Verificação:** `node --test tests/*.test.mjs` 268/268 (inclui `tests/terminal-highlight.test.mjs`, 9 testes: validação, saneamento, prioridade, modelos, linha incompleta, contraste, pintura incremental com terminal simulado, persistência); `npx tsc --noEmit`; `npm run build`; `git diff --check`. Chromium com backend Tauri simulado: linhas `E (20)` e `W (30)` pintadas, `I` e a linha parcial sem cor; regex `([` mostra "Expressão regular inválida.".
 
 **Limites:** não testado no WebView2 do app Tauri nem com dados reais da placa. O fundo cobre as células com texto, não a largura toda da linha.
+
+## Gatilhos do monitor Serial (2026-12-22)
+
+**Problema:** para reagir a eventos no log (por exemplo `Guru Meditation` ou `E (`) era preciso ficar olhando o terminal.
+
+**Solução:** seção "Gatilhos" em Configurações, com interruptor geral "Gatilhos ativos" lembrado entre sessões do app (`triggersEnabled`) e até 10 regras persistidas em `triggers`, validadas na leitura.
+
+- Cada regra tem texto ou expressão regular, diferenciação de maiúsculas, ações e limites. As ações são: notificar (aviso no app e notificação do Windows), som (bipe gerado no app), pausar a rolagem do terminal e enviar uma macro. A regra tem ainda um intervalo mínimo entre disparos (1 a 3600 s, padrão 5 s) e um máximo por conexão (1 a 1000, padrão 20). Regras sem ação, com expressão inválida ou com limites fora da faixa mostram o erro e não disparam.
+- A avaliação roda num hook global (`useSerialTriggers`), em qualquer tela. Só linhas completas recebidas (RX) contam, separadas por CR, LF ou CRLF mesmo quando divididas entre leituras (`SerialLineSplitter`). Eco local e envios não disparam. Linhas acima de 8 KiB são descartadas. As regras disparam de forma independente.
+- A macro é enviada uma vez por disparo, sem a repetição configurada nela, presa à sessão em que o gatilho disparou (`sendPayload(payload, sessionId)`), sem reenvio em caso de falha. O caminho de envio foi movido de `MacroBar.tsx` para `src/lib/macroSend.ts` e é compartilhado.
+- Contadores e intervalos recomeçam a cada sessão Serial. O cabeçalho do terminal mostra os disparos da conexão atual. Os últimos 20 disparos aparecem na seção e não são persistidos.
+
+**Dependência:** `tauri-plugin-notification` / `@tauri-apps/plugin-notification` fixados em `~2.4`, a maior faixa compatível com o Tauri 2.11.3 já travado. A 2.8.1 exigiria atualizar o Tauri e cerca de 120 pacotes; essa resolução foi descartada. No `Cargo.lock` entram o plugin, `notify-rust`, `tauri-winrt-notification`, `mac-notification-sys` e o `zbus` 6 com `zbus_macros`, `zbus_utils`, `zcheapstr`, `zocket` e `zruntime` (organização z-galaxy, mantenedora do zbus). `futures-lite` 2.7.0 e `libc` 0.2.192 são atualizados por exigência desses pacotes. Permissões concedidas: só `notification:allow-is-permission-granted`, `allow-request-permission` e `allow-notify`.
+
+**Verificação:** `node --test tests/*.test.mjs` 276/276, incluindo `tests/serial-triggers.test.mjs` com 5 testes: separação de linhas, validação e saneamento, intervalo, limite e reinício por sessão, interruptor lembrado e histórico limitado, macro presa à sessão do disparo. `cargo test --locked --manifest-path src-tauri/Cargo.toml` 80 aprovados e 6 ignorados; `npx tsc --noEmit`; `npm run build`; `git diff --check`. Chromium com backend Tauri simulado: linha dividida entre leituras disparou só quando completa, segunda ocorrência dentro do intervalo não disparou, `write_serial` saiu com `expectedSessionId` 3, notificação, aviso, contador e histórico apareceram.
+
+**Limites:** a notificação nativa do Windows e o som não foram testados no app Tauri real. A avaliação roda na interface: com a janela minimizada ou em segundo plano, o sistema pode atrasar os disparos. O intervalo usa o relógio da interface, não o instante de chegada dos bytes na porta. Uma macro com repetição é enviada só uma vez pelo gatilho. O separador de linhas do "Analisar dados" continua próprio, porque o teste dele carrega o módulo isolado.

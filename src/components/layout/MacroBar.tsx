@@ -1,34 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, Pencil, Plus, Square } from "lucide-react";
 import toast from "react-hot-toast";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useLanguage } from "../../hooks/useLanguage";
 import { ModalDialog } from "../ui/ModalDialog";
-import { flattenPastedJson, sendAction, sendSerialBytes, sendSerialText, type LineEnding } from "../../lib/serialActions";
+import { flattenPastedJson, type LineEnding } from "../../lib/serialActions";
+import { sendPayload } from "../../lib/macroSend";
 import {
   MACRO_LIMIT, MACRO_NAME_MAX, REPEAT_COUNT_MAX, REPEAT_INTERVAL_MAX_MS, REPEAT_INTERVAL_MIN_MS,
-  macroByteCount, runMacro, sanitizeMacros, validateMacro, type MacroPayload, type SerialMacro,
+  macroByteCount, runMacro, sanitizeMacros, validateMacro, type SerialMacro,
 } from "../../lib/serialMacros";
 
 type Running = { id: string; sent: number; total: number };
 
 function newMacro(): SerialMacro {
   return { id: crypto.randomUUID(), name: "", format: "TXT", content: "", lineEnding: "CRLF", repeat: null };
-}
-
-/** Envia pelo mesmo caminho do botão Enviar: sessão esperada e bytes aceitos conferidos. */
-async function sendPayload(payload: MacroPayload) {
-  const done = await sendAction(async () => {
-    const expectedSessionId = useSettingsStore.getState().serialSessionId;
-    if (payload.kind === "bytes") {
-      await sendSerialBytes(payload.bytes, content => invoke<number>("write_serial_bytes", { content, expectedSessionId }));
-    } else {
-      await sendSerialText(payload.content, content => invoke<number>("write_serial", { content, expectedSessionId }));
-    }
-    return true;
-  }, value => useSettingsStore.setState({ sendOperationPending: value }));
-  if (!done) throw new Error("outro envio em andamento");
 }
 
 export function MacroBar() {

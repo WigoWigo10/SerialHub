@@ -810,7 +810,7 @@ export function MqttPage() {
                 aria-label={t('mqtt_sub_header')}
                 onChange={(e) => setSubTopic(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") void handleSubscribe(); }}
-                className="flex-1 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono outline-none"
+                className="min-w-0 flex-1 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono outline-none"
                 placeholder={t('mqtt_ph_topic_hash')}
               />
               <Tooltip text={isAlreadySubscribed ? t('mqtt_warn_already_sub') : t('mqtt_tooltip_sub')}>
@@ -818,7 +818,7 @@ export function MqttPage() {
                   onClick={handleSubscribe}
                   disabled={!isConnected || monitor.phase !== 'live' || isAlreadySubscribed || !subTopic.trim()}
                   aria-label={isAlreadySubscribed ? t('mqtt_warn_already_sub') : t('mqtt_tooltip_sub')}
-                  className={`flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded border transition-all ${
+                  className={`flex shrink-0 items-center gap-1 whitespace-nowrap px-3 py-1.5 text-xs font-bold rounded border transition-all ${
                     isAlreadySubscribed
                       ? "bg-green-100 text-green-600 border-green-200 dark:bg-green-900/20 dark:text-green-400 dark:border-green-900/50 cursor-default"
                       : "bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-400 dark:border-blue-800 dark:hover:bg-blue-900/40"

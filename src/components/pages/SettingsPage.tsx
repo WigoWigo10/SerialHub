@@ -8,6 +8,7 @@ import { ThemePreview } from "../ui/ThemePreview";
 import { useLanguage } from "../../hooks/useLanguage";
 import type { LanguageKey } from "../../i18n/translations";
 import { ModalDialog } from "../ui/ModalDialog";
+import { HighlightRulesSection } from "./HighlightRulesSection";
 
 const PRODUCT_NAME = "SerialHub";
 const REPOSITORY_URL = "https://github.com/WigoWigo10/SerialHub";
@@ -174,6 +175,8 @@ export function SettingsPage() {
             </label>
           </div>
         </section>
+
+        <HighlightRulesSection />
 
         <section aria-labelledby="settings-about" className="space-y-3">
           <h2 id="settings-about" className={sectionTitle}><Info size={16} aria-hidden="true" />{t("about")}</h2>

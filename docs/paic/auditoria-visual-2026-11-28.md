@@ -541,3 +541,18 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
 - Durante o teste foram corrigidos o Ctrl+F consumido pelo xterm e a contagem que incluía as linhas vazias abaixo do cursor.
 
 **Limites:** o Ctrl+F não foi testado no WebView2 do app Tauri. No modo HEX o monitor não insere quebras de linha, então o filtro trata a saída como uma única linha lógica e é pouco útil; a busca continua funcionando. O timestamp faz parte do texto pesquisado.
+
+## Destaque de linhas por regra no terminal (2026-12-22)
+
+**Problema:** em logs longos (ex.: ESP-IDF com `LOG_COLORS` desligado), erros e avisos não se distinguem das demais linhas.
+
+**Solução:** nova seção "Destaques do terminal" em Configurações. Cada regra tem texto ou expressão regular, diferenciação de maiúsculas, cor (vermelho, amarelo, verde, azul, roxo, cinza), ativação e prioridade; vale a primeira regra que combinar. Há modelos "ESP-IDF" (`^E \(\d+\)` e `^W \(\d+\)`) e "erro/aviso", com limite de 20 regras de até 200 caracteres. Padrões inválidos ficam salvos com erro visível e não pintam.
+
+- As regras são persistidas em `highlightRules` (`serialhub-settings`) e validadas na leitura (`sanitizeHighlightRules`); os demais campos salvos não mudam.
+- A pintura usa decorações do xterm (`registerDecoration`), sem alterar o texto nem os bytes recebidos. Mudança de regras, tema, alto contraste, largura ou modo de visualização repinta todo o histórico retido; dados novos só avaliam as linhas concluídas desde a última pintura (a linha do cursor espera terminar). Linhas descartadas do scrollback descartam suas decorações.
+- No modo HEX não há pintura, porque a saída não tem quebras de linha.
+- Paletas por tema com contraste mínimo de 4,5:1 (7:1 no alto contraste), conferido em teste.
+
+**Verificação:** `node --test tests/*.test.mjs` 268/268 (inclui `tests/terminal-highlight.test.mjs`, 9 testes: validação, saneamento, prioridade, modelos, linha incompleta, contraste, pintura incremental com terminal simulado, persistência); `npx tsc --noEmit`; `npm run build`; `git diff --check`. Chromium com backend Tauri simulado: linhas `E (20)` e `W (30)` pintadas, `I` e a linha parcial sem cor; regex `([` mostra "Expressão regular inválida.".
+
+**Limites:** não testado no WebView2 do app Tauri nem com dados reais da placa. O fundo cobre as células com texto, não a largura toda da linha.

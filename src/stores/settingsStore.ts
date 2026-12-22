@@ -5,6 +5,7 @@ import type { SerialConnectionState } from '../lib/serialConnection';
 import type { SerialRecordingState } from '../lib/serialConnection';
 import type { SerialParameters, LineEnding } from '../lib/serialActions';
 import type { SerialMacro } from '../lib/serialMacros';
+import type { HighlightRule } from '../lib/terminalHighlight';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
 
@@ -73,6 +74,9 @@ interface SettingsState {
   /** Macros globais do Monitor Serial (dado persistido: validar ao ler). */
   macros: SerialMacro[];
   setMacros: (macros: SerialMacro[]) => void;
+  /** Regras de destaque do terminal; validadas na leitura (`sanitizeHighlightRules`). */
+  highlightRules: HighlightRule[];
+  setHighlightRules: (rules: HighlightRule[]) => void;
   macrosOpen: boolean;
   setMacrosOpen: (open: boolean) => void;
 
@@ -143,6 +147,8 @@ export const useSettingsStore = create<SettingsState>()(
       setTerminalFontSize: (size) => set({ terminalFontSize: clampTerminalFont(size) }),
       macros: [],
       setMacros: (macros) => set({ macros }),
+      highlightRules: [],
+      setHighlightRules: (highlightRules) => set({ highlightRules }),
       macrosOpen: false,
       setMacrosOpen: (macrosOpen) => set({ macrosOpen }),
 
@@ -243,6 +249,7 @@ export const useSettingsStore = create<SettingsState>()(
         sendFormat: state.sendFormat,
         terminalFontSize: state.terminalFontSize,
         macros: state.macros,
+        highlightRules: state.highlightRules,
         macrosOpen: state.macrosOpen,
         isSidebarOpen: state.isSidebarOpen,
         activityMode: restorableMode(state.activityMode),

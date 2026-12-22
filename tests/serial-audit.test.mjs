@@ -214,6 +214,7 @@ test('terminal uses the same readable palette at startup and after reversing the
     onKey() {}
     onScroll() {}
     onLineFeed() {}
+    onResize() {}
     refresh() {}
     attachCustomKeyEventHandler() {}
     dispose() {}
@@ -228,6 +229,8 @@ test('terminal uses the same readable palette at startup and after reversing the
     '../../stores/settingsStore': { useSettingsStore: settings, clampTerminalFont: size => size, DISPLAY_DEFAULTS: { terminalFontSize: 14 } },
     '../../hooks/useLanguage': { useLanguage: () => ({ t: key => key }) },
     '../../lib/serialPresentation': { SerialPresentation, listenSafely: () => () => {} },
+    '../../lib/terminalHighlight': { sanitizeHighlightRules: () => [], compileHighlightRules: () => [], HIGHLIGHT_PALETTES: {} },
+    './terminalHighlighter': { TerminalHighlighter: class { configure() {} repaint() {} paintNew() {} clear() {} dispose() {} } },
   };
   const exports = {};
   const window = { addEventListener() {}, removeEventListener() {} };

@@ -27,6 +27,8 @@ import { SerialAnalyzer } from "../bench/SerialAnalyzer";
 import { SerialRecordButton } from "./SerialRecordButton";
 import { HelpButton } from "../ui/HelpButton";
 import { TerminalSearch } from "./TerminalSearch";
+import { TerminalHighlighter } from "./terminalHighlighter";
+import { compileHighlightRules, sanitizeHighlightRules, HIGHLIGHT_PALETTES } from "../../lib/terminalHighlight";
 
 const SCROLLBACK_LINES = 10000;
 
@@ -111,6 +113,8 @@ export function TerminalArea() {
   const [searchOpen, setSearchOpen] = useState(false);
   const searchOpenRef = useRef(false);
   const openSearchRef = useRef<() => void>(() => {});
+  const highlighterRef = useRef<TerminalHighlighter | null>(null);
+  const highlightTimer = useRef<ReturnType<typeof setTimeout>>();
   const [dataVersion, setDataVersion] = useState(0);
   const dataTimer = useRef<ReturnType<typeof setTimeout>>();
   const [outputHost, setOutputHost] = useState<HTMLDivElement | null>(null);
@@ -125,6 +129,7 @@ export function TerminalArea() {
     connected,
     theme,
     highContrast,
+    highlightRules,
     isSidebarOpen,
     setSidebarOpen,
   } = useSettingsStore(
@@ -136,6 +141,7 @@ export function TerminalArea() {
       connected: state.connected,
       theme: state.theme,
       highContrast: state.highContrast ?? state.systemPrefersContrast,
+      highlightRules: state.highlightRules,
       isSidebarOpen: state.isSidebarOpen,
       setSidebarOpen: state.setSidebarOpen,
     })),
@@ -149,6 +155,7 @@ export function TerminalArea() {
     term.write('', () => {
       if (xtermRef.current !== term) return;
       term.reset();
+      highlighterRef.current?.clear();
       trimmedRef.current = 0;
       setTrimmedLines(0);
       isUserAtBottomRef.current = true;
@@ -174,6 +181,14 @@ export function TerminalArea() {
     term.options.theme = terminalTheme(theme, highContrast);
     term.options.minimumContrastRatio = highContrast ? 7 : 4.5;
   }, [theme, highContrast]);
+
+  // Rules, theme or view changes always repaint every retained line.
+  const compiledHighlights = useMemo(() => compileHighlightRules(sanitizeHighlightRules(highlightRules)), [highlightRules]);
+  useEffect(() => {
+    const palette = HIGHLIGHT_PALETTES[`${theme}${highContrast ? '-contrast' : ''}` as keyof typeof HIGHLIGHT_PALETTES];
+    // HEX output has no line breaks, so line rules do not apply there.
+    highlighterRef.current?.configure(compiledHighlights, viewMode === 'HEX' ? undefined : palette);
+  }, [compiledHighlights, theme, highContrast, viewMode, searchTarget]);
 
   const currentStatus = useMemo(() => {
     if (tempMessage) return { text: tempMessage, color: "text-slate-400 dark:text-slate-500", icon: Eraser, animate: false };
@@ -281,6 +296,10 @@ export function TerminalArea() {
     term.loadAddon(searchAddon);
     term.open(terminalRef.current);
     setSearchTarget({ term, addon: searchAddon });
+    const highlighter = new TerminalHighlighter(term);
+    highlighterRef.current = highlighter;
+    // Column changes re-wrap lines, so every retained line is painted again.
+    term.onResize(() => highlighter.repaint());
     term.textarea?.setAttribute('aria-readonly', 'true');
     xtermRef.current = term;
     fitAddonRef.current = fitAddon;
@@ -388,6 +407,9 @@ export function TerminalArea() {
       const follow = isUserAtBottomRef.current && !term.hasSelection();
       term.write(text, () => {
         if (xtermRef.current === term && follow && isUserAtBottomRef.current && !term.hasSelection()) term.scrollToBottom();
+        if (highlightTimer.current === undefined) {
+          highlightTimer.current = setTimeout(() => { highlightTimer.current = undefined; highlighter.paintNew(); }, 100);
+        }
         // Search/filter re-read the buffer at most every 250 ms while open.
         if (searchOpenRef.current && dataTimer.current === undefined) {
           dataTimer.current = setTimeout(() => { dataTimer.current = undefined; setDataVersion(value => value + 1); }, 250);
@@ -418,6 +440,9 @@ export function TerminalArea() {
       resizeObserver.disconnect();
       clearTimeout(initialFit); clearTimeout(timeoutRef.current);
       clearTimeout(zoomTimeoutRef.current); clearTimeout(copyTimeout.current); clearTimeout(dataTimer.current);
+      clearTimeout(highlightTimer.current);
+      highlighter.dispose();
+      if (highlighterRef.current === highlighter) highlighterRef.current = null;
       setSearchTarget(null);
       if (trimmedFrame.current !== undefined) cancelAnimationFrame(trimmedFrame.current);
       if (xtermRef.current === term) { xtermRef.current = null; fitAddonRef.current = null; }

@@ -506,3 +506,38 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
 **Verificação:** `node --test tests/*.test.mjs` 248/248 (4 testes de taxas removidos, 1 teste novo de descarte da preferência antiga); `npx tsc --noEmit` sem erros; `npm run build` ok; `cargo check --locked --manifest-path src-tauri/Cargo.toml` ok; `git diff --check` limpo.
 
 **Limites:** a feature `Win32_Graphics_Gdi` do crate `windows` deixou de ser usada, mas o `Cargo.toml` não foi alterado para não mexer em manifest e lockfile nesta correção. Não houve teste no app Tauri real.
+
+## Monitor Serial: busca e filtro no terminal (2026-12-22)
+
+**Problema:** o terminal não tinha busca nem filtro. A saída existe apenas no buffer do xterm, com 10.000 linhas de scrollback.
+
+**Solução:**
+
+- Dependência nova `@xterm/addon-search` ^0.15.0, addon oficial compatível com `@xterm/xterm` ^5.5. Só ela entrou no `package.json` e no `package-lock.json`. O terminal passa a usar `allowProposedApi: true`, exigido pelas decorações de resultado.
+- Barra de busca aberta por **Ctrl+F** ou pelo botão "Buscar": diferenciar maiúsculas, expressão regular, Enter/Shift+Enter para próxima e anterior, Esc para fechar, contador "n de m" (limite de 1.000 destaques) com `role="status"`, destaques e marcas na régua.
+  - O Ctrl+F é tratado também no tratador de teclas do xterm, que interrompe a propagação das teclas que consome.
+  - Com dados chegando, a contagem não rola a tela sozinha; o status indica "novos dados: Enter atualiza".
+- Filtro de linhas "Só estas" e "Ocultar", com a mesma expressão. Uma lista é exibida sobre o terminal, relida do buffer no máximo a cada 250 ms, com as últimas 2.000 linhas e a contagem "Filtro: x de y linhas retidas". Desligar o filtro volta ao terminal completo.
+- Lógica pura em `src/lib/terminalSearch.ts`:
+  - texto literal ou regex; erro para regex inválida e para padrão que casa com vazio;
+  - no modo HEX, `0d0a` e `0D 0A` viram `0D\s+0A`, respeitando a fronteira dos bytes;
+  - quebras visuais são juntadas em linhas lógicas;
+  - linhas em branco ficam fora do filtro;
+  - a última linha, possivelmente incompleta, é reavaliada quando o restante chega.
+- Busca e filtro agem só sobre o texto apresentado. Bytes, gravação e analisador não mudam. O conteúdo além das 10.000 linhas já descartadas não é pesquisável.
+
+**Verificação (Windows 11, local):**
+
+- `node --test tests/*.test.mjs`: 259/259, com novo `tests/terminal-search.test.mjs` (6 testes). O teste do terminal em `serial-audit` recebeu um substituto do addon no harness, sem alterar as verificações.
+- `npx tsc --noEmit` e `npm run build` passaram.
+- Chromium com IPC simulado e eventos `serial-data` injetados:
+  - Ctrl+F com foco no terminal abre a busca e foca o campo;
+  - "httpd" retorna 1 de 2 e, depois do Enter, 2 de 2, com decorações;
+  - regex inválida informa o erro;
+  - `^[EW] ` filtra 3 de 5 linhas e "Ocultar" mostra 2 de 5;
+  - uma linha recebida com o filtro ativo aparece na lista;
+  - no modo HEX, `0d0a` encontra 1 de 2 e `0d0` informa o erro;
+  - Esc remove os destaques.
+- Durante o teste foram corrigidos o Ctrl+F consumido pelo xterm e a contagem que incluía as linhas vazias abaixo do cursor.
+
+**Limites:** o Ctrl+F não foi testado no WebView2 do app Tauri. No modo HEX o monitor não insere quebras de linha, então o filtro trata a saída como uma única linha lógica e é pouco útil; a busca continua funcionando. O timestamp faz parte do texto pesquisado.

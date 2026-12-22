@@ -1,7 +1,9 @@
 import { useShallow } from "zustand/react/shallow";
 import { useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
 import { listen } from "@tauri-apps/api/event";
 import { 
   ArrowDown, 
@@ -11,7 +13,8 @@ import {
   Activity, 
   ZoomIn, 
   Wifi, 
-  Unplug 
+  Unplug,
+  Search
 } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
 import { useSettingsStore, clampTerminalFont, DISPLAY_DEFAULTS } from "../../stores/settingsStore";
@@ -23,6 +26,7 @@ import toast from "react-hot-toast";
 import { SerialAnalyzer } from "../bench/SerialAnalyzer";
 import { SerialRecordButton } from "./SerialRecordButton";
 import { HelpButton } from "../ui/HelpButton";
+import { TerminalSearch } from "./TerminalSearch";
 
 const SCROLLBACK_LINES = 10000;
 
@@ -103,6 +107,13 @@ export function TerminalArea() {
   // Linhas que o xterm descartou do scrollback (contagem mínima: cada quebra
   // de linha com o buffer cheio remove uma linha antiga).
   const [trimmedLines, setTrimmedLines] = useState(0);
+  const [searchTarget, setSearchTarget] = useState<{ term: Terminal; addon: SearchAddon } | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchOpenRef = useRef(false);
+  const openSearchRef = useRef<() => void>(() => {});
+  const [dataVersion, setDataVersion] = useState(0);
+  const dataTimer = useRef<ReturnType<typeof setTimeout>>();
+  const [outputHost, setOutputHost] = useState<HTMLDivElement | null>(null);
   const trimmedRef = useRef(0);
   const trimmedFrame = useRef<number>();
 
@@ -260,11 +271,16 @@ export function TerminalArea() {
       convertEol: true, 
       scrollback: SCROLLBACK_LINES,
       disableStdin: true,
+      // Required by the search addon's match decorations.
+      allowProposedApi: true,
     });
 
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
+    const searchAddon = new SearchAddon({ highlightLimit: 1000 });
+    term.loadAddon(searchAddon);
     term.open(terminalRef.current);
+    setSearchTarget({ term, addon: searchAddon });
     term.textarea?.setAttribute('aria-readonly', 'true');
     xtermRef.current = term;
     fitAddonRef.current = fitAddon;
@@ -313,6 +329,12 @@ export function TerminalArea() {
       if (!event.ctrlKey || event.altKey || event.metaKey) return true;
 
       switch (event.key.toLowerCase()) {
+        case 'f':
+          // xterm stops propagation of keys it handles, so the container never sees Ctrl+F.
+          if (event.shiftKey) return true;
+          event.preventDefault();
+          openSearchRef.current();
+          return false;
         case '=':
         case '+':
         case '-':
@@ -366,6 +388,10 @@ export function TerminalArea() {
       const follow = isUserAtBottomRef.current && !term.hasSelection();
       term.write(text, () => {
         if (xtermRef.current === term && follow && isUserAtBottomRef.current && !term.hasSelection()) term.scrollToBottom();
+        // Search/filter re-read the buffer at most every 250 ms while open.
+        if (searchOpenRef.current && dataTimer.current === undefined) {
+          dataTimer.current = setTimeout(() => { dataTimer.current = undefined; setDataVersion(value => value + 1); }, 250);
+        }
       });
     };
     const unlistenRx = listenSafely<{ payload: number[] }>(receive => listen<number[]>("serial-data", receive), event => {
@@ -391,12 +417,17 @@ export function TerminalArea() {
       unlistenRx(); unlistenTx();
       resizeObserver.disconnect();
       clearTimeout(initialFit); clearTimeout(timeoutRef.current);
-      clearTimeout(zoomTimeoutRef.current); clearTimeout(copyTimeout.current);
+      clearTimeout(zoomTimeoutRef.current); clearTimeout(copyTimeout.current); clearTimeout(dataTimer.current);
+      setSearchTarget(null);
       if (trimmedFrame.current !== undefined) cancelAnimationFrame(trimmedFrame.current);
       if (xtermRef.current === term) { xtermRef.current = null; fitAddonRef.current = null; }
       term.dispose();
     };
   }, []);
+
+  const openSearch = () => { searchOpenRef.current = true; setSearchOpen(true); setDataVersion(value => value + 1); };
+  openSearchRef.current = openSearch;
+  const closeSearch = () => { searchOpenRef.current = false; setSearchOpen(false); xtermRef.current?.focus(); };
 
   const outputLabel = t('terminal_output');
   useEffect(() => {
@@ -405,6 +436,13 @@ export function TerminalArea() {
 
   return (
     <div 
+        onKeyDown={event => {
+          // Ctrl+F opens the terminal search instead of the WebView's find.
+          if (event.ctrlKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'f') {
+            event.preventDefault();
+            openSearch();
+          }
+        }}
         className="flex-1 bg-white dark:bg-slate-950 border-l border-slate-200 dark:border-slate-800 overflow-hidden relative flex flex-col group transition-colors duration-300"
     >
       
@@ -413,6 +451,7 @@ export function TerminalArea() {
             <TerminalIcon size={14} />
             <span className="text-xs font-bold tracking-wide">{t('terminal_header')}</span>
             <HelpButton topic={outputLabel} text={[
+              { label: 'Ctrl+F', text: t('terminal_search_help'), inline: true },
               { label: 'Ctrl+A', text: t('terminal_select_all'), inline: true },
               { label: 'Ctrl+↑ / Ctrl+↓', text: t('terminal_select_lines'), inline: true },
               { text: t('terminal_select_mouse') },
@@ -423,6 +462,11 @@ export function TerminalArea() {
 
         <div className="flex flex-wrap items-center gap-2">
           <SerialRecordButton />
+          <button type="button" aria-pressed={searchOpen} aria-label={t("terminal_search")} title={`${t("terminal_search")} (Ctrl+F)`}
+            onClick={() => searchOpen ? closeSearch() : openSearch()}
+            className="flex items-center gap-1 rounded px-2 py-1 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 aria-pressed:bg-slate-200 dark:aria-pressed:bg-slate-800">
+            <Search size={12} aria-hidden="true" /> {t("terminal_search_button")}
+          </button>
           <button type="button" aria-pressed={showAnalyzer} onClick={() => setShowAnalyzer(value => !value)}
             className="rounded px-2 py-1 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800">
             {t("serial_analyzer")}
@@ -459,6 +503,11 @@ export function TerminalArea() {
           </StatusPill>
         </div>
       </div>
+      {searchOpen && searchTarget && (
+        <TerminalSearch term={searchTarget.term} addon={searchTarget.addon} hex={viewMode === 'HEX'} dark={theme === 'dark'}
+          dataVersion={dataVersion} onClose={closeSearch}
+          filterHost={content => outputHost ? createPortal(content, outputHost) : null} />
+      )}
       {trimmedLines > 0 && (
         <div role="status" className="shrink-0 border-b border-amber-200 bg-amber-50 px-3 py-1 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
           {t('scrollback_trimmed').replace('{limit}', SCROLLBACK_LINES.toLocaleString()).replace('{n}', trimmedLines.toLocaleString())}
@@ -466,6 +515,7 @@ export function TerminalArea() {
       )}
 
       <div
+        ref={setOutputHost}
         className="flex-1 relative p-1 pl-3 cursor-text" 
         onContextMenu={handleContextMenu}
       >

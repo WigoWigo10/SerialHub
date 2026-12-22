@@ -224,6 +224,7 @@ test('terminal uses the same readable palette at startup and after reversing the
     'zustand/react/shallow': { useShallow: select => select },
     '@xterm/xterm': { Terminal: MockTerminal },
     '@xterm/addon-fit': { FitAddon: class { fit() {} } },
+    '@xterm/addon-search': { SearchAddon: class { onDidChangeResults() { return { dispose() {} }; } } },
     '../../stores/settingsStore': { useSettingsStore: settings, clampTerminalFont: size => size, DISPLAY_DEFAULTS: { terminalFontSize: 14 } },
     '../../hooks/useLanguage': { useLanguage: () => ({ t: key => key }) },
     '../../lib/serialPresentation': { SerialPresentation, listenSafely: () => () => {} },

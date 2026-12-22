@@ -31,7 +31,29 @@ interface ZoomFeedback {
   size: number;
 }
 
-function terminalTheme(theme: 'dark' | 'light'): ITheme {
+// Alto contraste: fundo e texto puros e cores ANSI ajustadas para ≥ 7:1.
+const HIGH_CONTRAST_TERMINAL: Record<'dark' | 'light', ITheme> = {
+  dark: {
+    background: '#000000', foreground: '#ffffff', cursor: '#ffff00', cursorAccent: '#000000',
+    selectionBackground: 'rgba(255, 255, 0, 0.35)',
+    red: '#ff8080', green: '#5cff8a', yellow: '#ffff66', blue: '#99c2ff', magenta: '#ff99ff', cyan: '#66ffff',
+    white: '#ffffff', brightBlack: '#c0c0c0', brightWhite: '#ffffff',
+  },
+  light: {
+    background: '#ffffff', foreground: '#000000', cursor: '#000000', cursorAccent: '#ffffff',
+    selectionBackground: 'rgba(0, 64, 200, 0.3)',
+    red: '#a30000', green: '#005a1f', yellow: '#5c4300', blue: '#0033aa', magenta: '#80006b', cyan: '#004f5c',
+    white: '#000000', brightBlack: '#333333', brightRed: '#a30000', brightGreen: '#005a1f', brightYellow: '#5c4300',
+    brightBlue: '#0033aa', brightMagenta: '#80006b', brightCyan: '#004f5c', brightWhite: '#000000',
+  },
+};
+
+function terminalTheme(theme: 'dark' | 'light', highContrast = false): ITheme {
+  const base = baseTerminalTheme(theme);
+  return highContrast ? { ...base, ...HIGH_CONTRAST_TERMINAL[theme] } : base;
+}
+
+function baseTerminalTheme(theme: 'dark' | 'light'): ITheme {
   const isDark = theme === 'dark';
   return {
     background: isDark ? '#020617' : '#ffffff',
@@ -91,6 +113,7 @@ export function TerminalArea() {
     activePort, 
     connected,
     theme,
+    highContrast,
     isSidebarOpen,
     setSidebarOpen,
   } = useSettingsStore(
@@ -101,6 +124,7 @@ export function TerminalArea() {
       activePort: state.activePort,
       connected: state.connected,
       theme: state.theme,
+      highContrast: state.highContrast ?? state.systemPrefersContrast,
       isSidebarOpen: state.isSidebarOpen,
       setSidebarOpen: state.setSidebarOpen,
     })),
@@ -135,8 +159,10 @@ export function TerminalArea() {
 
   useLayoutEffect(() => {
     const term = xtermRef.current;
-    if (term) term.options.theme = terminalTheme(theme);
-  }, [theme]);
+    if (!term) return;
+    term.options.theme = terminalTheme(theme, highContrast);
+    term.options.minimumContrastRatio = highContrast ? 7 : 4.5;
+  }, [theme, highContrast]);
 
   const currentStatus = useMemo(() => {
     if (tempMessage) return { text: tempMessage, color: "text-slate-400 dark:text-slate-500", icon: Eraser, animate: false };
@@ -222,13 +248,15 @@ export function TerminalArea() {
   useEffect(() => {
     if (!terminalRef.current) return;
 
+    const initialSettings = useSettingsStore.getState();
+    const initialContrast = initialSettings.highContrast ?? initialSettings.systemPrefersContrast;
     const term = new Terminal({
       cursorInactiveStyle: 'none',
       cursorStyle: 'underline',
       fontSize: clampTerminalFont(useSettingsStore.getState().terminalFontSize),
       fontFamily: '"JetBrains Mono", "Fira Code", monospace',
-      theme: terminalTheme(useSettingsStore.getState().theme),
-      minimumContrastRatio: 4.5,
+      theme: terminalTheme(useSettingsStore.getState().theme, initialContrast),
+      minimumContrastRatio: initialContrast ? 7 : 4.5,
       convertEol: true, 
       scrollback: SCROLLBACK_LINES,
       disableStdin: true,

@@ -140,3 +140,13 @@ html.theme-animating *::after {
   from { transform: rotate(-45deg); }
   to { transform: rotate(0); }
 }
+
+/* Alto contraste: foco sempre visível e espesso (cores definidas em contrastPalette.js). */
+.contrast-more *:focus-visible {
+  outline: 3px solid #0033aa !important;
+  outline-offset: 2px !important;
+}
+
+.contrast-more.dark *:focus-visible {
+  outline-color: #ffff00 !important;
+}

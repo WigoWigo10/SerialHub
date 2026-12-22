@@ -1,22 +1,6 @@
-export type DashboardRefreshRate = 'auto' | 15 | 30 | 60 | 120;
-export const DASHBOARD_REFRESH_RATES: DashboardRefreshRate[] = ['auto', 15, 30, 60, 120];
 export const DASHBOARD_BAR_ANIMATION_MS = 160;
-
-export function normalizeRefreshRate(value: unknown): DashboardRefreshRate {
-  return DASHBOARD_REFRESH_RATES.includes(value as DashboardRefreshRate)
-    ? value as DashboardRefreshRate : 'auto';
-}
-
-export function isRefreshRateAvailable(rate: DashboardRefreshRate, displayHz: number | null): boolean {
-  // Integer Windows modes may report 59 Hz for a nominal 60 Hz display.
-  return rate === 'auto' || (displayHz !== null && Number.isFinite(displayHz)
-    && displayHz > 1 && rate <= displayHz + 1);
-}
-
-export function effectiveRefreshRate(value: unknown, displayHz: number | null): DashboardRefreshRate {
-  const rate = normalizeRefreshRate(value);
-  return isRefreshRateAvailable(rate, displayHz) ? rate : 'auto';
-}
+/** Teto de publicação da animação da barra de RAM. */
+export const DASHBOARD_BAR_MAX_HZ = 120;
 
 interface FrameClock {
   now: () => number;
@@ -24,13 +8,13 @@ interface FrameClock {
   cancel: (id: number) => void;
 }
 
-// FPS only controls the short transition of the memory bar.
+// Short transition of the memory bar, capped at DASHBOARD_BAR_MAX_HZ.
 export function animateValue(
-  from: number, to: number, rate: DashboardRefreshRate,
+  from: number, to: number,
   publish: (value: number) => void, clock: FrameClock,
 ): () => void {
   const started = clock.now();
-  const interval = 1000 / (rate === 'auto' ? 120 : rate);
+  const interval = 1000 / DASHBOARD_BAR_MAX_HZ;
   let lastSlot = 0;
   let frame = 0;
   let stopped = false;

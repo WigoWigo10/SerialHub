@@ -103,12 +103,12 @@ test('an explicit theme ignores system changes', () => {
 
 test('restoring display defaults keeps theme and language', () => {
   environment(true);
-  store.setState({ themePreference: 'light', theme: 'light', language: 'es', viewMode: 'HEX', localEcho: true, showTimestamp: true, dashboardRefreshRate: 60, lineEnding: 'LF', sendFormat: 'HEX', terminalFontSize: 22 });
+  store.setState({ themePreference: 'light', theme: 'light', language: 'es', viewMode: 'HEX', localEcho: true, showTimestamp: true, lineEnding: 'LF', sendFormat: 'HEX', terminalFontSize: 22 });
   store.getState().resetDisplayPreferences();
   const state = store.getState();
-  assert.deepEqual({ viewMode: state.viewMode, localEcho: state.localEcho, showTimestamp: state.showTimestamp, dashboardRefreshRate: state.dashboardRefreshRate,
+  assert.deepEqual({ viewMode: state.viewMode, localEcho: state.localEcho, showTimestamp: state.showTimestamp,
     lineEnding: state.lineEnding, sendFormat: state.sendFormat, terminalFontSize: state.terminalFontSize }, DISPLAY_DEFAULTS);
-  assert.deepEqual(DISPLAY_DEFAULTS, { viewMode: 'ASCII', localEcho: false, showTimestamp: false, dashboardRefreshRate: 'auto', lineEnding: 'CRLF', sendFormat: 'TXT', terminalFontSize: 14 });
+  assert.deepEqual(DISPLAY_DEFAULTS, { viewMode: 'ASCII', localEcho: false, showTimestamp: false, lineEnding: 'CRLF', sendFormat: 'TXT', terminalFontSize: 14 });
   assert.equal(state.themePreference, 'light');
   assert.equal(state.language, 'es');
 });

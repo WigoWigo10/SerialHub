@@ -50,7 +50,6 @@ mod bench_capture;
 mod ble;
 mod hardware;
 mod power;
-mod display;
 
 mod commands {
     pub mod mqtt_transport;
@@ -241,7 +240,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            display::display_refresh_rate,
             bench_capture::bench_capture_status,
             bench_capture::read_bench_summary,
             bench_capture::start_bench_capture,

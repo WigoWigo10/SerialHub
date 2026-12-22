@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { transitionTheme } from '../lib/themeTransition';
-import type { DashboardRefreshRate } from '../lib/dashboardRefresh';
 import type { SerialConnectionState } from '../lib/serialConnection';
 import type { SerialRecordingState } from '../lib/serialConnection';
 import type { SerialParameters, LineEnding } from '../lib/serialActions';
@@ -14,7 +13,6 @@ export const DISPLAY_DEFAULTS = {
   viewMode: 'ASCII' as 'ASCII' | 'HEX',
   localEcho: false,
   showTimestamp: false,
-  dashboardRefreshRate: 'auto' as DashboardRefreshRate,
   lineEnding: 'CRLF' as LineEnding,
   sendFormat: 'TXT' as 'TXT' | 'HEX',
   terminalFontSize: 14,
@@ -38,6 +36,11 @@ export function migrateSettings(persisted: unknown, version: number): Record<str
   return state;
 }
 
+/** Alto contraste efetivo: escolha explícita ou, sem ela, a preferência do sistema. */
+export function effectiveHighContrast(state: { highContrast: boolean | null; systemPrefersContrast: boolean }): boolean {
+  return state.highContrast ?? state.systemPrefersContrast;
+}
+
 export type ActivityMode = 'SERIAL' | 'SETTINGS' | 'DASHBOARD' | 'BLUETOOTH' | 'SPY' | 'MQTT';
 const RESTORABLE_MODES: readonly ActivityMode[] = ['SERIAL', 'DASHBOARD', 'BLUETOOTH', 'SPY', 'MQTT'];
 
@@ -51,12 +54,16 @@ interface SettingsState {
   theme: 'dark' | 'light';
   /** Escolha do usuário; 'system' acompanha o Windows. */
   themePreference: ThemePreference;
+  /** Alto contraste escolhido; null acompanha `prefers-contrast: more` do sistema. */
+  highContrast: boolean | null;
+  /** Preferência de contraste do sistema (não persistida). */
+  systemPrefersContrast: boolean;
+  setHighContrast: (value: boolean | null) => void;
+  applySystemContrast: (more: boolean) => void;
   viewMode: 'ASCII' | 'HEX';
   localEcho: boolean;
   showTimestamp: boolean;
   language: 'pt-BR' | 'en-US' | 'es';
-  dashboardRefreshRate: DashboardRefreshRate;
-  setDashboardRefreshRate: (rate: DashboardRefreshRate) => void;
   lineEnding: LineEnding;
   setLineEnding: (ending: LineEnding) => void;
   sendFormat: 'TXT' | 'HEX';
@@ -120,12 +127,14 @@ export const useSettingsStore = create<SettingsState>()(
     (set, get) => ({
       theme: 'dark',
       themePreference: 'dark',
+      highContrast: null,
+      systemPrefersContrast: false,
+      setHighContrast: (highContrast) => set({ highContrast }),
+      applySystemContrast: (systemPrefersContrast) => set({ systemPrefersContrast }),
       viewMode: 'ASCII',
       localEcho: false,
       showTimestamp: false,
       language: 'pt-BR',
-      dashboardRefreshRate: 'auto',
-      setDashboardRefreshRate: (dashboardRefreshRate) => set({ dashboardRefreshRate }),
       lineEnding: 'CRLF',
       setLineEnding: (lineEnding) => set({ lineEnding }),
       sendFormat: 'TXT',
@@ -225,11 +234,11 @@ export const useSettingsStore = create<SettingsState>()(
       partialize: (state) => ({ 
         theme: state.theme,
         themePreference: state.themePreference,
+        highContrast: state.highContrast,
         viewMode: state.viewMode,
         localEcho: state.localEcho,
         showTimestamp: state.showTimestamp,
         language: state.language,
-        dashboardRefreshRate: state.dashboardRefreshRate,
         lineEnding: state.lineEnding,
         sendFormat: state.sendFormat,
         terminalFontSize: state.terminalFontSize,
@@ -240,8 +249,13 @@ export const useSettingsStore = create<SettingsState>()(
       }),
       // Dado persistido é externo: a tela salva é validada antes de ser usada.
       merge: (persisted, current) => {
-        const saved = (persisted && typeof persisted === 'object' ? persisted : {}) as Partial<SettingsState>;
-        return { ...current, ...saved, activityMode: restorableMode(saved.activityMode) };
+        const { dashboardRefreshRate: _removed, ...saved } = (persisted && typeof persisted === 'object' ? persisted : {}) as Partial<SettingsState> & { dashboardRefreshRate?: unknown };
+        return {
+          ...current, ...saved,
+          activityMode: restorableMode(saved.activityMode),
+          highContrast: typeof saved.highContrast === 'boolean' ? saved.highContrast : null,
+          systemPrefersContrast: current.systemPrefersContrast,
+        };
       },
     }
   )

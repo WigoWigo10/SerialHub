@@ -476,3 +476,33 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
 **Verificação:** `node --test tests/*.test.mjs` 244/244 (novo `tests/system-stats.test.mjs`); `npm run build` ok; `cargo check --locked` e `cargo test --locked` (src-tauri) ok, 69 passados e 3 ignorados; `git diff --check` sem erros. Chromium com IPC simulado: leituras recebidas fora do Painel aparecem ao abri-lo sem aviso de espera; histórico preservado após sair e voltar (6 pontos); 8 interfaces ociosas recolhidas e expansíveis; tema claro CPU rgb(4,120,87) e texto secundário rgb(71,85,105).
 
 **Limites:** sem teste no WebView do Tauri nem com dados reais de WMI/rede. A frequência da CPU exibida (item 7 da revisão) ainda precisa ser medida no aplicativo real.
+
+## Temas: miniatura da interface e alto contraste (2026-12-17)
+
+**Pedido:** a escolha de tema mostrava só um retângulo de cor; faltava um modo de alto contraste para os temas claro e escuro.
+
+**Solução:**
+- `ThemePreview` desenha uma miniatura da interface (barra de atividades, terminal, barra de comando e barra de status) com as cores fixas de cada tema; "Sistema" divide claro e escuro na diagonal; a miniatura acompanha o interruptor de alto contraste.
+- Interruptor "Alto contraste" separado de Escuro/Claro/Sistema. Sem escolha explícita (`highContrast: null`), acompanha `prefers-contrast: more` do Windows; "Seguir o Windows" volta a esse modo.
+- As famílias de cor usadas na interface (slate e 15 cores de estado) passaram a vir de variáveis CSS geradas por `src/styles/contrastPalette.js` no `tailwind.config.js`. O tema normal mantém os valores do Tailwind; a classe `contrast-more` no `<html>` troca neutros e cores de estado, sem editar cada componente.
+- Foco com contorno de 3 px (azul no claro, amarelo no escuro); terminal com paletas próprias e `minimumContrastRatio` 7.
+
+**Persistência:** novo campo `highContrast` (`true`, `false` ou `null`). Valores inválidos e configurações antigas viram `null` (seguir o sistema); a preferência do sistema não é persistida. Demais campos preservados.
+
+**Verificação:** `node --test tests/*.test.mjs` 251/251 (novo `tests/high-contrast.test.mjs`: razões WCAG das paletas — texto ≥ 7:1 e bordas ≥ 3:1 nos neutros, cores de estado ≥ 4,5:1 no claro e ≥ 7:1 no escuro —, sincronização com o sistema e validação da persistência); `npm run build` ok; `git diff --check` sem erros. Chromium com IPC simulado: três miniaturas; interruptor aplica `contrast-more`; texto secundário rgb(241,245,249) no escuro e rgb(15,23,42) no claro; escolha mantida após recarregar; terminal com fundo branco puro no claro.
+
+**Limites:** cores fixas em SVG e estilos inline (por exemplo, o gráfico de CPU do Painel) não mudam com o alto contraste. Modo `forced-colors` do Windows não foi tratado. Sem teste no WebView do Tauri nem com o alto contraste real do Windows ativado.
+
+## Remoção da opção "Atualização visual" (2026-12-22)
+
+**Problema:** a opção de Configurações escolhia a taxa (Automático, 15, 30, 60 ou 120 Hz) apenas da animação curta da barra de RAM do Painel. Exigia um comando Tauri dedicado (`display_refresh_rate`), consultado a cada 2 s, e foi considerada desnecessária pelo usuário.
+
+**Solução:**
+
+- Removidos o seletor de Configurações, a preferência `dashboardRefreshRate` (store, padrões e persistência), o hook `useDisplayRefreshRate`, o comando `display_refresh_rate` (`src-tauri/src/display.rs`, registro e permissão) e as traduções correspondentes.
+- A barra de RAM mantém a transição de 160 ms, com teto fixo de 120 Hz (`DASHBOARD_BAR_MAX_HZ`), equivalente ao antigo modo Automático. `prefers-reduced-motion` continua desativando a animação.
+- Contrato de persistência: valores antigos de `dashboardRefreshRate` salvos em `serialhub-settings` são descartados ao carregar e não são mais gravados; as demais preferências são preservadas.
+
+**Verificação:** `node --test tests/*.test.mjs` 248/248 (4 testes de taxas removidos, 1 teste novo de descarte da preferência antiga); `npx tsc --noEmit` sem erros; `npm run build` ok; `cargo check --locked --manifest-path src-tauri/Cargo.toml` ok; `git diff --check` limpo.
+
+**Limites:** a feature `Win32_Graphics_Gdi` do crate `windows` deixou de ser usada, mas o `Cargo.toml` não foi alterado para não mexer em manifest e lockfile nesta correção. Não houve teste no app Tauri real.

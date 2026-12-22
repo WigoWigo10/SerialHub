@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
-import { animateValue, type DashboardRefreshRate } from '../lib/dashboardRefresh';
+import { animateValue } from '../lib/dashboardRefresh';
 
-export function useDashboardBar(target: number, rate: DashboardRefreshRate) {
+export function useDashboardBar(target: number) {
   const bar = useRef<HTMLDivElement>(null);
   const current = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -18,7 +18,7 @@ export function useDashboardBar(target: number, rate: DashboardRefreshRate) {
       if (current.current === null || document.hidden || reduced.matches) {
         publish(target);
       } else {
-        cancel = animateValue(current.current, target, rate, publish, {
+        cancel = animateValue(current.current, target, publish, {
           now: () => performance.now(),
           request: (callback) => requestAnimationFrame(callback),
           cancel: (id) => cancelAnimationFrame(id),
@@ -33,6 +33,6 @@ export function useDashboardBar(target: number, rate: DashboardRefreshRate) {
       document.removeEventListener('visibilitychange', restart);
       reduced.removeEventListener('change', restart);
     };
-  }, [target, rate]);
+  }, [target]);
   return bar;
 }

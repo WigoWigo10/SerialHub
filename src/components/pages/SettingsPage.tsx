@@ -1,10 +1,10 @@
 ﻿import { useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { CheckCircle2, ExternalLink, Github, Info, Laptop, Monitor, Moon, SlidersHorizontal, Sun, Terminal, Globe, RotateCcw } from "lucide-react";
+import { CheckCircle2, Contrast, ExternalLink, Github, Info, Laptop, Monitor, Moon, SlidersHorizontal, Sun, Terminal, Globe, RotateCcw } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { version } from "../../../src-tauri/tauri.conf.json";
-import { DISPLAY_DEFAULTS, useSettingsStore, type ThemePreference } from "../../stores/settingsStore";
-import { DASHBOARD_REFRESH_RATES, normalizeRefreshRate } from "../../lib/dashboardRefresh";
+import { DISPLAY_DEFAULTS, effectiveHighContrast, useSettingsStore, type ThemePreference } from "../../stores/settingsStore";
+import { ThemePreview } from "../ui/ThemePreview";
 import { useLanguage } from "../../hooks/useLanguage";
 import type { LanguageKey } from "../../i18n/translations";
 import { ModalDialog } from "../ui/ModalDialog";
@@ -26,10 +26,10 @@ const optionOn = "border-blue-600 bg-blue-50 dark:border-blue-400 dark:bg-blue-9
 const optionOff = "border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700";
 const secondaryButton = "rounded-md border border-slate-300 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800";
 
-const themes: { value: ThemePreference; label: LanguageKey; icon: ReactNode; preview: string }[] = [
-  { value: "dark", label: "dark_mode", icon: <Moon size={16} aria-hidden="true" />, preview: "bg-slate-950 border-slate-700" },
-  { value: "light", label: "light_mode", icon: <Sun size={16} aria-hidden="true" />, preview: "bg-white border-slate-300" },
-  { value: "system", label: "settings_theme_system", icon: <Monitor size={16} aria-hidden="true" />, preview: "bg-gradient-to-r from-white from-50% to-slate-950 to-50% border-slate-400" },
+const themes: { value: ThemePreference; label: LanguageKey; icon: ReactNode }[] = [
+  { value: "dark", label: "dark_mode", icon: <Moon size={16} aria-hidden="true" /> },
+  { value: "light", label: "light_mode", icon: <Sun size={16} aria-hidden="true" /> },
+  { value: "system", label: "settings_theme_system", icon: <Monitor size={16} aria-hidden="true" /> },
 ];
 
 const languages = [
@@ -52,6 +52,9 @@ export function SettingsPage() {
   const settings = useSettingsStore(useShallow(state => ({
     themePreference: state.themePreference,
     setThemePreference: state.setThemePreference,
+    highContrast: state.highContrast,
+    systemPrefersContrast: state.systemPrefersContrast,
+    setHighContrast: state.setHighContrast,
     language: state.language,
     setLanguage: state.setLanguage,
     viewMode: state.viewMode,
@@ -60,16 +63,15 @@ export function SettingsPage() {
     toggleLocalEcho: state.toggleLocalEcho,
     showTimestamp: state.showTimestamp,
     toggleTimestamp: state.toggleTimestamp,
-    dashboardRefreshRate: state.dashboardRefreshRate,
-    setDashboardRefreshRate: state.setDashboardRefreshRate,
     resetDisplayPreferences: state.resetDisplayPreferences,
   })));
   const { t } = useLanguage();
   const [confirmReset, setConfirmReset] = useState(false);
   const [linkFailed, setLinkFailed] = useState(false);
-  const refreshRate = normalizeRefreshRate(settings.dashboardRefreshRate);
   const atDefaults = settings.viewMode === DISPLAY_DEFAULTS.viewMode && settings.localEcho === DISPLAY_DEFAULTS.localEcho
-    && settings.showTimestamp === DISPLAY_DEFAULTS.showTimestamp && refreshRate === DISPLAY_DEFAULTS.dashboardRefreshRate;
+    && settings.showTimestamp === DISPLAY_DEFAULTS.showTimestamp;
+
+  const contrastOn = effectiveHighContrast(settings);
 
   function selectTheme(value: ThemePreference) {
     const systemDark = typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -106,12 +108,28 @@ export function SettingsPage() {
           <div role="radiogroup" aria-labelledby="settings-theme" className="grid gap-3 sm:grid-cols-3">
             {themes.map(option => (
               <Choice key={option.value} name="settings-theme" checked={settings.themePreference === option.value} onSelect={() => selectTheme(option.value)}>
-                <span aria-hidden="true" className={`h-8 w-12 shrink-0 rounded border ${option.preview}`} />
+                <ThemePreview mode={option.value} contrast={contrastOn} />
                 <span className="flex items-center gap-1.5 text-sm font-medium">{option.icon}{t(option.label)}</span>
               </Choice>
             ))}
           </div>
           {settings.themePreference === "system" && <p className="text-xs text-slate-600 dark:text-slate-400">{t("settings_theme_system_hint")}</p>}
+          <div className={`${card} flex flex-wrap items-start justify-between gap-3`}>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" role="switch" checked={contrastOn} aria-checked={contrastOn} aria-describedby="settings-contrast-hint"
+                onChange={() => settings.setHighContrast(!contrastOn)} className="mt-0.5 accent-blue-600" />
+              <span className="flex items-center gap-1.5 font-medium"><Contrast size={16} aria-hidden="true" />{t("settings_high_contrast")}</span>
+            </label>
+            {settings.highContrast !== null && (
+              <button type="button" onClick={() => settings.setHighContrast(null)} className={`${secondaryButton} px-2 py-1 text-xs`}>
+                {t("settings_high_contrast_follow")}
+              </button>
+            )}
+            <p id="settings-contrast-hint" className="w-full text-xs text-slate-600 dark:text-slate-400">
+              {t("settings_high_contrast_hint")}{" "}
+              {settings.highContrast === null && t(settings.systemPrefersContrast ? "settings_high_contrast_system_on" : "settings_high_contrast_system_off")}
+            </p>
+          </div>
         </section>
 
         <section aria-labelledby="settings-language" className="space-y-3">
@@ -146,15 +164,6 @@ export function SettingsPage() {
                 ))}
               </div>
             </fieldset>
-            <div className="space-y-2">
-              <label htmlFor="settings-refresh" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">{t("dash_refresh_rate")}</label>
-              <select id="settings-refresh" aria-describedby="settings-refresh-hint" value={String(refreshRate)}
-                onChange={event => settings.setDashboardRefreshRate(normalizeRefreshRate(event.target.value === "auto" ? "auto" : Number(event.target.value)))}
-                className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 dark:border-slate-700 dark:bg-slate-950">
-                {DASHBOARD_REFRESH_RATES.map(rate => <option key={rate} value={String(rate)}>{rate === "auto" ? t("dash_refresh_auto") : `${rate} Hz`}</option>)}
-              </select>
-              <p id="settings-refresh-hint" className="text-xs text-slate-600 dark:text-slate-400">{t("settings_refresh_hint")}</p>
-            </div>
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" checked={settings.localEcho} onChange={settings.toggleLocalEcho} className="mt-0.5 accent-blue-600" />
               <span>{t("settings_local_echo")}<span className="block text-xs text-slate-600 dark:text-slate-400">{t("settings_local_echo_hint")}</span></span>

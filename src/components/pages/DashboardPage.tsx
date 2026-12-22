@@ -9,8 +9,6 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { useSystemStatsStore } from "../../stores/systemStatsStore";
 import { useLanguage } from "../../hooks/useLanguage";
 import { useDashboardBar } from "../../hooks/useDashboardBar";
-import { useDisplayRefreshRate } from "../../hooks/useDisplayRefreshRate";
-import { effectiveRefreshRate } from "../../lib/dashboardRefresh";
 import { formatBytes } from "../../lib/formatters";
 import { byteRates, formatDuration, type ByteRates, type ByteSample } from "../../lib/dashboardTelemetry";
 import { CPU_HISTORY, splitInterfaces, type NetworkInterfaceTraffic } from "../../lib/systemStats";
@@ -151,14 +149,11 @@ function GpuSection({ t }: { t: T }) {
 }
 
 function MemoryCard({ t }: { t: T }) {
-  const displayHz = useDisplayRefreshRate();
-  const refreshPreference = useSettingsStore(state => state.dashboardRefreshRate);
-  const rate = effectiveRefreshRate(refreshPreference, displayHz);
   const mem = useSystemStatsStore(useShallow(state => ({
     used: state.stats?.mem_used, total: state.stats?.mem_total, details: state.stats?.ram_details, speed: state.stats?.ram_speed,
   })));
   const memPercent = mem.used !== undefined && mem.total ? (mem.used / mem.total) * 100 : null;
-  const bar = useDashboardBar(Math.min(100, Math.max(0, memPercent ?? 0)), rate);
+  const bar = useDashboardBar(Math.min(100, Math.max(0, memPercent ?? 0)));
 
   return (
     <section aria-labelledby="dash-ram-title" className="flex flex-col gap-3">

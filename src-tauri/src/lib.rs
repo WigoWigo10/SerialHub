@@ -57,6 +57,7 @@ mod power;
 mod commands {
     pub mod mqtt_transport;
     pub mod serial_cmd;
+    pub mod file_cmd;
     pub mod mqtt_cmd;
 }
 use commands::mqtt_cmd;
@@ -275,6 +276,7 @@ pub fn run() {
             commands::serial_cmd::open_port,
             commands::serial_cmd::cancel_serial_reconnect,
             commands::serial_cmd::set_serial_auto_reconnect,
+            commands::file_cmd::save_text_file,
             commands::serial_cmd::close_port,
             commands::serial_cmd::serial_connection_state,
             commands::serial_cmd::write_serial,

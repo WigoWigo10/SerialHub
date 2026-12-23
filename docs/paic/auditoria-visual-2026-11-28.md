@@ -587,3 +587,43 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
 **Verificação:** `node --test tests/*.test.mjs` 281/281. Inclui `tests/checksum.test.mjs` (vetores de referência sobre "123456789", quadro Modbus `01 03 00 00 00 0A` resultando em `C5 CD`, ordem e inversão, conferência de quadro, leitura de escolhas salvas) e novo caso em `tests/serial-macros.test.mjs` (checksum antes do fim de linha, macros antigas, escolha inválida). Também `npx tsc --noEmit`, `npm run build` e `git diff --check`. Chromium com backend Tauri simulado: prévia `+ C5 CD` e `+ CD C5` invertida; `write_serial_bytes` recebeu `01 03 00 00 00 0a c5 cd`; painel com "confere" e "esperado C5 CD, recebido C5 CE"; editor de macro HEX com o seletor e 10 bytes (6 + CRC + CRLF).
 
 **Limites:** não há conferência automática de quadros recebidos, porque não existe enquadramento confiável: uma leitura não é um quadro, e o silêncio do Modbus RTU não é medido pela interface. A conferência é manual, sobre bytes escolhidos pelo usuário. Algoritmos com parâmetros livres não estão incluídos. Não houve teste com equipamento Modbus real.
+
+## Plotter com várias séries (Analisar dados, 2026-12-22)
+
+**Problema:** o painel "Analisar dados" acompanhava só um campo por vez, com janela fixa de 300 amostras, e não exportava os dados.
+
+**Solução:**
+- Formatos novos em `src/lib/serialAnalyzer.ts`:
+  - pares `nome:valor` e `nome=valor` separados por espaço, vírgula ou ponto e vírgula. Os nomes são guardados literalmente em `Map`, inclusive `constructor`.
+  - números separados por espaço, numerados como `#n`.
+  - JSON e colunas com `,`, `;` ou tabulação seguem como antes.
+- Cada amostra registra a hora de chegada. A janela pode ser de 300 (padrão), 1000 ou 3000 amostras. As amostras descartadas pela janela são contadas e exibidas.
+- No painel:
+  - até 8 séries com paleta fixa (Okabe-Ito) e o último valor de cada uma;
+  - eixo X por linha ou hora;
+  - pausa que congela a tela enquanto a captura continua;
+  - escala Y automática ou fixa, com aviso quando mín. ≥ máx.;
+  - eixo Y direito por série.
+- Acima de 1000 pontos, o desenho é reduzido por amostragem. O CSV usa todas as amostras da janela.
+- Exportação CSV pelo novo comando `save_text_file` em `src-tauri/src/commands/file_cmd.rs`:
+  - o diálogo de salvar é aberto no Rust; a interface envia só um nome sugerido (sem pastas) e o conteúdo, e o comando só grava no caminho escolhido pelo usuário (resposta a uma revisão de segurança automática);
+  - grava num arquivo temporário vizinho e depois renomeia;
+  - recusa caminho vazio e conteúdo acima de 32 MiB;
+  - foi registrado em `lib.rs` e em `permissions/serialhub.toml`.
+- O CSV tem as colunas `line,time` (ISO) e uma coluna por série. Uma linha sem o campo deixa a célula vazia. Nomes iniciados por `= + - @` recebem `'` antes, contra injeção de fórmula.
+
+**Verificação:**
+- `node --test tests/*.test.mjs`: 284/284. Os casos novos de `tests/serial-analyzer.test.mjs` cobrem pares, colunas por espaço, relógio `12:30:45` ignorado, janelas, descartes e CSV.
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml`: 82 passaram, 6 ignorados.
+- `npx tsc --noEmit`, `npm run build` e `git diff --check`: sem erros.
+- Chromium com backend Tauri simulado:
+  - 1500 linhas `temp:… hum=… p=…` resultaram em "Amostras 300/300 · Descartadas 1200";
+  - duas séries desenhadas, uma no eixo direito;
+  - o CSV foi entregue a `save_text_file` com 302 linhas (antes da mudança do diálogo para o Rust) e o cabeçalho `line,time,temp,hum`;
+  - a emissão de mais 3000 linhas levou cerca de 0,5 s, contando a atualização da tela. É só uma observação, não uma medição de desempenho.
+
+**Limites:**
+- A redução do desenho por amostragem pode ocultar picos isolados. O CSV não é reduzido.
+- As escolhas do painel não são salvas.
+- A hora registrada é a de chegada do evento na interface, não a do dispositivo.
+- Não houve teste no app Tauri nativo nem gravação real de arquivo pelo diálogo; o comando Rust foi testado com arquivos temporários.

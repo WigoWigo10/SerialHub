@@ -8,6 +8,7 @@ import type { SerialMacro } from '../lib/serialMacros';
 import type { HighlightRule } from '../lib/terminalHighlight';
 import type { TriggerFire, TriggerRule } from '../lib/serialTriggers';
 import type { ChecksumChoice } from '../lib/checksum';
+import type { FrameProfile } from '../lib/serialFrames';
 
 /** Aceita só um estado de reconexão bem formado vindo do backend. */
 export function reconnectState(value: unknown): SerialReconnectState | null {
@@ -94,6 +95,9 @@ interface SettingsState {
   setSendChecksum: (choice: ChecksumChoice | null) => void;
   triggers: TriggerRule[];
   setTriggers: (rules: TriggerRule[]) => void;
+  /** Perfis de quadro; guardados como vieram e validados em cada leitura. */
+  frameProfiles: FrameProfile[];
+  setFrameProfiles: (profiles: FrameProfile[]) => void;
   /** Interruptor geral, lembrado entre sessões do app. */
   triggersEnabled: boolean;
   setTriggersEnabled: (enabled: boolean) => void;
@@ -184,6 +188,8 @@ export const useSettingsStore = create<SettingsState>()(
       setSendChecksum: (sendChecksum) => set({ sendChecksum }),
       triggers: [],
       setTriggers: (triggers) => set({ triggers }),
+      frameProfiles: [],
+      setFrameProfiles: (frameProfiles) => set({ frameProfiles }),
       triggersEnabled: true,
       setTriggersEnabled: (triggersEnabled) => set({ triggersEnabled }),
       triggerLog: [],
@@ -300,6 +306,7 @@ export const useSettingsStore = create<SettingsState>()(
         macros: state.macros,
         highlightRules: state.highlightRules,
         triggers: state.triggers,
+        frameProfiles: state.frameProfiles,
         sendChecksum: state.sendChecksum,
         triggersEnabled: state.triggersEnabled,
         autoReconnect: state.autoReconnect,

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -8,11 +8,20 @@ import {
   ANALYZER_WINDOWS, type AnalyzerWindow, type NumericSample, SerialAnalyzerBuffer, samplesToCsv,
 } from "../../lib/serialAnalyzer";
 import { listenSafely } from "../../lib/serialPresentation";
+import { FrameDecoder, frameSeriesName, sanitizeFrameProfiles, validateFrameProfile } from "../../lib/serialFrames";
+import { useSettingsStore } from "../../stores/settingsStore";
 import { HelpButton } from "../ui/HelpButton";
 
 const MAX_SERIES = 8;
-/** Fixed palette distinguishable for common color-vision deficiencies (Okabe-Ito). */
-const SERIES_COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9", "#9a8600", "#7f7f7f"];
+/**
+ * Paletas por tema, derivadas de Okabe-Ito (distinguíveis nas deficiências de
+ * cor mais comuns) e ajustadas para >= 4,5:1 contra o fundo do painel em cada
+ * tema (linhas e pontos pedem 3:1; a folga cobre o alto contraste).
+ */
+const SERIES_COLORS = {
+  light: ["#0072B2", "#B35C00", "#00805C", "#A8467F", "#C2410C", "#6D28D9", "#7A6A00", "#57534E"],
+  dark: ["#56B4E9", "#E69F00", "#2BC79A", "#E58AC0", "#FF8A5C", "#C4B5FD", "#F0E442", "#BDBDBD"],
+} as const;
 /** Points drawn per series; longer windows are thinned for rendering only. */
 const MAX_DRAWN = 1000;
 
@@ -27,7 +36,7 @@ function thin(samples: readonly NumericSample[]) {
   return out;
 }
 
-const inputClass = "rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1";
+const inputClass = "rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 placeholder:text-slate-500 dark:placeholder:text-slate-400";
 
 export function SerialAnalyzer() {
   const { t } = useLanguage();
@@ -43,14 +52,34 @@ export function SerialAnalyzer() {
   const [yMax, setYMax] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const rawProfiles = useSettingsStore(state => state.frameProfiles);
+  const palette = SERIES_COLORS[useSettingsStore(state => state.theme)];
+  const profiles = useMemo(() => sanitizeFrameProfiles(rawProfiles).filter(item => !validateFrameProfile(item)), [rawProfiles]);
+  // Origem das amostras: linhas de texto ou um perfil de quadro.
+  const [sourceId, setSourceId] = useState("lines");
+  const profile = profiles.find(item => item.id === sourceId);
+  const sourceKey = profile ? JSON.stringify(profile) : "lines";
 
   useEffect(() => {
-    const current = new SerialAnalyzerBuffer();
+    const current = new SerialAnalyzerBuffer(windowSize);
     buffer.current = current;
+    setSnapshot(undefined);
+    setFrozen(undefined);
+    setChosen(undefined);
     let dirty = false;
+    const decoder = profile ? new FrameDecoder(profile) : undefined;
+    const receive = (bytes: Uint8Array) => {
+      if (!decoder || !profile) return current.receive(bytes);
+      for (const frame of decoder.push(bytes)) {
+        if (!frame.ok) continue;
+        const fields = new Map<string, number>();
+        for (const value of frame.values) if (typeof value.value === "number") fields.set(frameSeriesName(profile, value), value.value);
+        current.addSample(fields);
+      }
+    };
     const stop = listenSafely<{ payload: number[] }>(
       callback => listen<number[]>("serial-data", callback),
-      event => { current.receive(new Uint8Array(event.payload)); dirty = true; },
+      event => { receive(new Uint8Array(event.payload)); dirty = true; },
       cause => { if (buffer.current === current) setError(String(cause)); },
     );
     const timer = setInterval(() => {
@@ -60,7 +89,8 @@ export function SerialAnalyzer() {
       }
     }, 200);
     return () => { buffer.current = undefined; clearInterval(timer); stop(); };
-  }, []);
+    // A janela atual é aplicada ao novo buffer; mudanças de janela usam setCapacity.
+  }, [sourceKey]);
 
   const changeWindow = (size: AnalyzerWindow) => {
     setWindowSize(size);
@@ -80,7 +110,7 @@ export function SerialAnalyzer() {
   const fields = [...names];
   // Until the user picks, follow the first field seen.
   const series = (chosen ?? fields.slice(0, 1)).filter(name => names.has(name)).slice(0, MAX_SERIES);
-  const colorOf = (name: string) => SERIES_COLORS[(chosen ?? series).indexOf(name) % SERIES_COLORS.length];
+  const colorOf = (name: string) => palette[(chosen ?? series).indexOf(name) % palette.length];
   const toggle = (name: string) => {
     const current = chosen ?? series;
     setChosen(current.includes(name) ? current.filter(item => item !== name)
@@ -123,6 +153,13 @@ export function SerialAnalyzer() {
     <section aria-label={t("serial_analyzer")} className="shrink-0 border-t border-slate-200 dark:border-slate-800 px-3 py-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <label className="flex items-center gap-1">
+          {t("analyzer_source")}
+          <select className={inputClass} value={profile ? profile.id : "lines"} onChange={event => setSourceId(event.target.value)}>
+            <option value="lines">{t("analyzer_source_lines")}</option>
+            {profiles.map(item => <option key={item.id} value={item.id}>{t("frames_profile")}: {item.name}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-1">
           {t("analyzer_window")}
           <select className={inputClass} value={windowSize}
             onChange={event => changeWindow(Number(event.target.value) as AnalyzerWindow)}>
@@ -132,7 +169,7 @@ export function SerialAnalyzer() {
         <label className="flex items-center gap-1">
           {t("analyzer_x_axis")}
           <select className={inputClass} value={xMode} onChange={event => setXMode(event.target.value as "line" | "time")}>
-            <option value="line">{t("analyzer_line")}</option>
+            <option value="line">{t(profile ? "frames_frame" : "analyzer_line")}</option>
             <option value="time">{t("analyzer_time")}</option>
           </select>
         </label>
@@ -203,8 +240,9 @@ export function SerialAnalyzer() {
                 tickFormatter={value => formatAxisNumber(Number(value))} />
               {hasRight && <YAxis yAxisId="right" orientation="right" width={58} tick={{ fontSize: 11 }}
                 domain={["auto", "auto"]} tickFormatter={value => formatAxisNumber(Number(value))} />}
-              <Tooltip labelFormatter={value => xMode === "time" ? formatClock(Number(value)) : `${t("analyzer_line")} ${value}`} />
-              <Legend wrapperStyle={{ fontSize: 11 }} />
+              <Tooltip labelFormatter={value => xMode === "time" ? formatClock(Number(value)) : `${t(profile ? "frames_frame" : "analyzer_line")} ${value}`} />
+              {/* Texto da legenda neutro: a cor da série fica no ícone. */}
+              <Legend wrapperStyle={{ fontSize: 11 }} formatter={value => <span className="text-slate-700 dark:text-slate-300">{value}</span>} />
               {series.map((name, index) => (
                 <Line key={name} dataKey={`s${index}`} name={name} stroke={colorOf(name)} connectNulls
                   yAxisId={rightAxis.includes(name) ? "right" : "left"} isAnimationActive={false} dot={data.length < 35} />

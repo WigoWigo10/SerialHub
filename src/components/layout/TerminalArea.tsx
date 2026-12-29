@@ -26,6 +26,7 @@ import { extendTerminalSelection } from "../../lib/terminalSelection";
 import toast from "react-hot-toast";
 import { SerialAnalyzer } from "../bench/SerialAnalyzer";
 import { ChecksumPanel } from "../bench/ChecksumPanel";
+import { FramePanel } from "../bench/FramePanel";
 import { SerialRecordButton } from "./SerialRecordButton";
 import { HelpButton } from "../ui/HelpButton";
 import { TerminalSearch } from "./TerminalSearch";
@@ -109,6 +110,7 @@ export function TerminalArea() {
   const [showScrollBtn, setShowScrollBtn] = useState(false);
   const [showAnalyzer, setShowAnalyzer] = useState(false);
   const [showChecksum, setShowChecksum] = useState(false);
+  const [showFrames, setShowFrames] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState(false);
   const [zoomFeedback, setZoomFeedback] = useState<ZoomFeedback>({ visible: false, size: 14 });
   const zoomTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
@@ -540,6 +542,10 @@ export function TerminalArea() {
             className="rounded px-2 py-1 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 aria-pressed:bg-slate-200 dark:aria-pressed:bg-slate-800">
             {t("checksum_button")}
           </button>
+          <button type="button" aria-pressed={showFrames} onClick={() => setShowFrames(value => !value)}
+            className="rounded px-2 py-1 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 aria-pressed:bg-slate-200 dark:aria-pressed:bg-slate-800">
+            {t("frames_button")}
+          </button>
           {copyFeedback && <div role="status" className="flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400 animate-in fade-in slide-in-from-bottom-2">
             <Check size={12} />
             <span>{t('copied')}</span>
@@ -609,6 +615,8 @@ export function TerminalArea() {
         </div>
       </div>
       {showAnalyzer && <SerialAnalyzer key={serialSessionId} />}
+      {/* Chaves distintas: irmãos com a mesma chave confundem a reconciliação do React. */}
+      {showFrames && <FramePanel key={`frames-${serialSessionId}`} />}
       {showChecksum && <ChecksumPanel getSelection={() => xtermRef.current?.getSelection() ?? ""} />}
     </div>
   );

@@ -111,16 +111,100 @@ struct SpyChunk {
     forwarded: Option<u64>,
 }
 
+/// Width of one timeline interval.
+const TIMELINE_BUCKET_MS: u64 = 100;
+/// Span kept by the timeline (600 intervals).
+const TIMELINE_SPAN_MS: u64 = 60_000;
+
+/// Traffic of one direction within one interval. Counted for every block,
+/// so it stays complete when the block history is overwritten.
+#[derive(Clone, Copy, Default, Serialize, PartialEq, Eq, Debug)]
+struct TimelineCount {
+    bytes: u64,
+    /// Bytes the other side accepted; equals `bytes` in passive listening.
+    forwarded: u64,
+    chunks: u32,
+    /// Blocks the other side accepted only in part.
+    partial: u32,
+    stalled: u32,
+}
+
+#[derive(Clone, Serialize, PartialEq, Eq, Debug)]
+struct TimelineBucket {
+    start_ms: u64,
+    /// Index 0: A → B, index 1: B → A.
+    sides: [TimelineCount; 2],
+    fault: bool,
+}
+
+/// Sparse ring of intervals that had traffic, kept for `TIMELINE_SPAN_MS`
+/// before the newest one.
+#[derive(Default)]
+struct Timeline {
+    buckets: VecDeque<TimelineBucket>,
+}
+
+impl Timeline {
+    fn bucket(&mut self, at_ms: u64) -> Option<&mut TimelineBucket> {
+        let start_ms = at_ms - at_ms % TIMELINE_BUCKET_MS;
+        match self.buckets.back() {
+            // The clock moved back: keep the order, count in the newest interval.
+            Some(last) if last.start_ms > start_ms => {}
+            Some(last) if last.start_ms == start_ms => {}
+            _ => {
+                self.buckets.push_back(TimelineBucket {
+                    start_ms,
+                    sides: Default::default(),
+                    fault: false,
+                });
+                let oldest = start_ms.saturating_sub(TIMELINE_SPAN_MS - TIMELINE_BUCKET_MS);
+                while self.buckets.front().is_some_and(|bucket| bucket.start_ms < oldest) {
+                    self.buckets.pop_front();
+                }
+            }
+        }
+        self.buckets.back_mut()
+    }
+
+    fn count(&mut self, side: usize, at_ms: u64, bytes: usize, forwarded: Option<usize>) {
+        if let Some(bucket) = self.bucket(at_ms) {
+            let count = &mut bucket.sides[side];
+            count.bytes += bytes as u64;
+            count.forwarded += forwarded.unwrap_or(bytes) as u64;
+            count.chunks += 1;
+            if forwarded.is_some_and(|accepted| accepted < bytes) {
+                count.partial += 1;
+            }
+        }
+    }
+
+    fn stalled(&mut self, side: usize, at_ms: u64) {
+        if let Some(bucket) = self.bucket(at_ms) {
+            bucket.sides[side].stalled += 1;
+        }
+    }
+
+    fn fault(&mut self, at_ms: u64) {
+        if let Some(bucket) = self.bucket(at_ms) {
+            bucket.fault = true;
+        }
+    }
+}
+
 #[derive(Default)]
 struct SpyHistory {
     sequence: u64,
     chunks: VecDeque<SpyChunk>,
+    timeline: Timeline,
 }
 
 #[derive(Serialize)]
 pub struct SpyBatch {
     chunks: Vec<SpyChunk>,
     overwritten: u64,
+    /// Intervals with traffic in the last minute, oldest first.
+    timeline: Vec<TimelineBucket>,
+    bucket_ms: u64,
 }
 
 impl SpyHistory {
@@ -132,6 +216,8 @@ impl SpyHistory {
         forwarded: Option<usize>,
     ) {
         self.sequence += 1;
+        self.timeline
+            .count(usize::from(side == "B"), received_at_ms, bytes.len(), forwarded);
         if self.chunks.len() == SPY_HISTORY_LIMIT {
             self.chunks.pop_front();
         }
@@ -153,6 +239,8 @@ impl SpyHistory {
                 .cloned()
                 .collect(),
             overwritten: self.sequence - self.chunks.len() as u64,
+            timeline: self.timeline.buckets.iter().cloned().collect(),
+            bucket_ms: TIMELINE_BUCKET_MS,
         }
     }
 }
@@ -193,7 +281,12 @@ struct TransferState {
 
 impl TransferState {
     fn fail(&self, fault: Fault) {
-        self.progress.lock().fault.get_or_insert(fault);
+        let mut progress = self.progress.lock();
+        if progress.fault.is_none() {
+            progress.spy.timeline.fault(now_ms());
+        }
+        progress.fault.get_or_insert(fault);
+        drop(progress);
         self.running.store(false, Ordering::Release);
     }
 
@@ -268,6 +361,7 @@ fn forward(
             progress.directions[direction].forwarded += sent.accepted as u64;
             if sent.error.as_ref().is_some_and(stalled_write) {
                 progress.directions[direction].stalled_writes += 1;
+                progress.spy.timeline.stalled(direction, received_at_ms);
             }
             progress
                 .spy
@@ -815,6 +909,57 @@ mod tests {
     }
 
     #[test]
+    fn timeline_counts_every_block_per_interval_and_keeps_one_minute() {
+        let mut history = SpyHistory::default();
+        history.push("A", 1_000, &[1, 2, 3], Some(3));
+        history.push("A", 1_099, &[4], Some(0));
+        history.push("B", 1_050, &[5, 6], None);
+        history.timeline.stalled(0, 1_099);
+        history.push("B", 1_100, &[7], Some(1));
+        let batch = history.after(0);
+        assert_eq!(batch.bucket_ms, 100);
+        assert_eq!(batch.timeline.len(), 2);
+        let first = &batch.timeline[0];
+        assert_eq!(first.start_ms, 1_000);
+        assert_eq!(first.sides[0], TimelineCount { bytes: 4, forwarded: 3, chunks: 2, partial: 1, stalled: 1 });
+        assert_eq!(first.sides[1], TimelineCount { bytes: 2, forwarded: 2, chunks: 1, partial: 0, stalled: 0 });
+        assert_eq!(batch.timeline[1].sides[1].chunks, 1);
+
+        // Blocks overwritten in the history are still counted.
+        for index in 0..(SPY_HISTORY_LIMIT as u64 * 2) {
+            history.push("A", 2_000 + index, &[0], Some(1));
+        }
+        let batch = history.after(0);
+        let counted: u32 = batch.timeline.iter().map(|bucket| bucket.sides[0].chunks).sum();
+        assert_eq!(counted as u64, 2 + SPY_HISTORY_LIMIT as u64 * 2);
+
+        // Older than a minute before the newest interval is discarded.
+        history.push("A", 61_000, &[0], None);
+        let batch = history.after(0);
+        assert_eq!(batch.timeline.first().unwrap().start_ms, 1_100);
+        history.push("A", 200_000, &[0], None);
+        assert_eq!(history.after(0).timeline.len(), 1);
+        // A clock step back counts in the newest interval without reordering.
+        history.push("B", 150_000, &[0, 0], None);
+        let batch = history.after(0);
+        assert_eq!(batch.timeline.len(), 1);
+        assert_eq!(batch.timeline[0].sides[1].bytes, 2);
+        assert!(batch.timeline.len() <= (TIMELINE_SPAN_MS / TIMELINE_BUCKET_MS) as usize);
+    }
+
+    #[test]
+    fn a_fault_marks_its_interval_once() {
+        let transfer = TransferState::default();
+        let fault = || Fault { side: "A", operation: "read", message: "x".into() };
+        transfer.fail(fault());
+        transfer.fail(fault());
+        let progress = transfer.progress.lock();
+        let batch = progress.spy.after(0);
+        assert_eq!(batch.timeline.len(), 1);
+        assert!(batch.timeline[0].fault);
+    }
+
+    #[test]
     fn partial_write_failure_preserves_the_exact_forwarded_count_and_stops_the_session() {
         struct FailingWriter(bool);
         impl Write for FailingWriter {
@@ -857,6 +1002,62 @@ mod tests {
     /// `SERIALHUB_COM0COM=COM15,COM26,CNCA0,CNCB0 cargo test ... -- --ignored native_com0com`.
     /// Order: device-side pair (SerialHub end, simulated device end), then
     /// program-side pair (SerialHub end, observed program end).
+    /// Timeline over real reads on one com0com pair, listening only:
+    /// `SERIALHUB_TIMELINE_PAIR=CNCA0,CNCB0 cargo test ... -- --ignored native_com0com_timeline`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn native_com0com_timeline_counts_real_reads_per_interval() {
+        use std::io::Write as _;
+
+        let names = std::env::var("SERIALHUB_TIMELINE_PAIR").expect("SERIALHUB_TIMELINE_PAIR not set");
+        let [writer, listened]: [&str; 2] = names
+            .split(',')
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("two port names");
+        let mut writer = serialport::new(writer, 115200)
+            .timeout(Duration::from_millis(100))
+            .open()
+            .unwrap();
+        let reader = SerialConnection::open(&SerialConfig::new(listened, 115200)).unwrap();
+        let transfer = Arc::new(TransferState::default());
+        transfer.running.store(true, Ordering::Release);
+        let (worker, start) =
+            spawn_direction(reader, None::<io::Sink>, transfer.clone(), 1).unwrap();
+        start.send(()).unwrap();
+        let mut sent = 0;
+        for burst in 0..5u8 {
+            let frame = [burst; 40];
+            writer.write_all(&frame).unwrap();
+            sent += frame.len() as u64;
+            thread::sleep(Duration::from_millis(250));
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while transfer.progress.lock().directions[1].received < sent
+            && std::time::Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(20));
+        }
+        transfer.running.store(false, Ordering::Release);
+        let _ = worker.join();
+        let progress = transfer.progress.lock();
+        let batch = progress.spy.after(0);
+        let bytes: u64 = batch.timeline.iter().map(|bucket| bucket.sides[1].bytes).sum();
+        let chunks: u32 = batch.timeline.iter().map(|bucket| bucket.sides[1].chunks).sum();
+        assert_eq!(bytes, sent);
+        assert_eq!(chunks as usize, batch.chunks.len());
+        assert!(batch.timeline.iter().all(|bucket| bucket.sides[0] == TimelineCount::default()));
+        // 250 ms pauses between bursts land in separate 100 ms intervals.
+        assert!(batch.timeline.len() >= 5, "{} intervals", batch.timeline.len());
+        assert!(batch.timeline.windows(2).all(|pair| pair[0].start_ms < pair[1].start_ms));
+        println!(
+            "timeline intervals: {:?}",
+            batch.timeline.iter().map(|bucket| (bucket.start_ms % 10_000, bucket.sides[1].bytes)).collect::<Vec<_>>()
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     #[ignore]

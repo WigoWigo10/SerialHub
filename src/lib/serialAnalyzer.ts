@@ -141,6 +141,17 @@ export class SerialAnalyzerBuffer {
     }
   }
 
+  /**
+   * Amostra que não vem de uma linha de texto (um quadro decodificado, por
+   * exemplo): `line` passa a numerar as amostras recebidas assim.
+   */
+  addSample(fields: ReadonlyMap<string, number>) {
+    this.line++;
+    if (!fields.size) return;
+    this.history.push({ line: this.line, at: this.now(), fields });
+    this.trim();
+  }
+
   snapshot() {
     return {
       samples: this.history.slice(),
@@ -153,9 +164,11 @@ export class SerialAnalyzerBuffer {
 }
 
 function csvCell(text: string) {
-  // Names come from the device: neutralise spreadsheet formulas.
-  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-  return /[",\r\n;]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  // Names come from the device: separators, quotes and control characters
+  // become "_" (so no locale splits the header), then a leading formula
+  // character is neutralised.
+  const clean = text.replace(/[\u0000-\u001f\u007f",;]/g, "_");
+  return /^\s*[=+\-@]/.test(clean) ? `'${clean}` : clean;
 }
 
 /** CSV of the given series (empty cell when a line lacks a field). */

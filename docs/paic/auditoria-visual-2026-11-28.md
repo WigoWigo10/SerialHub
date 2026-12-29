@@ -610,7 +610,7 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
   - grava num arquivo temporário vizinho e depois renomeia;
   - recusa caminho vazio e conteúdo acima de 32 MiB;
   - foi registrado em `lib.rs` e em `permissions/serialhub.toml`.
-- O CSV tem as colunas `line,time` (ISO) e uma coluna por série. Uma linha sem o campo deixa a célula vazia. Nomes iniciados por `= + - @` recebem `'` antes, contra injeção de fórmula.
+- O CSV tem as colunas `line,time` (ISO) e uma coluna por série. Uma linha sem o campo deixa a célula vazia. Nos nomes, separadores (`,` `;`), aspas e caracteres de controle viram `_`, e nomes iniciados (após espaços) por `= + - @` recebem `'` antes, contra injeção de fórmula.
 
 **Verificação:**
 - `node --test tests/*.test.mjs`: 284/284. Os casos novos de `tests/serial-analyzer.test.mjs` cobrem pares, colunas por espaço, relógio `12:30:45` ignorado, janelas, descartes e CSV.
@@ -627,3 +627,88 @@ Limites: a verificação não cobriu porta Serial real, WebView2 nativa, leitor 
 - As escolhas do painel não são salvas.
 - A hora registrada é a de chegada do evento na interface, não a do dispositivo.
 - Não houve teste no app Tauri nativo nem gravação real de arquivo pelo diálogo; o comando Rust foi testado com arquivos temporários.
+
+## Quadros de protocolo configuráveis (2026-12-29)
+
+**Problema:** o terminal mostrava os bytes como chegavam, e o analisador só separava linhas de texto. Protocolos binários não tinham delimitação: uma leitura da porta pode trazer meio quadro ou vários.
+
+**Solução:**
+- `src/lib/serialFrames.ts`: perfis de quadro e um decodificador incremental (`FrameDecoder`), com três modos de delimitação.
+  - **Delimitador:** fim obrigatório e início opcional.
+  - **Tamanho fixo:** sincronia opcional.
+  - **Cabeçalho com campo de tamanho:** sincronia, mais a posição do campo, 1 ou 2 bytes, a ordem de bytes e um ajuste; tamanho total = valor + ajuste.
+- Checksum opcional no fim do quadro (antes do delimitador), com os algoritmos de `checksum.ts` e o byte inicial coberto.
+  - Nos modos com sincronia ou tamanho, um checksum errado indica desalinhamento: o decodificador descarta 1 byte e procura de novo.
+  - No modo delimitador, o quadro é entregue marcado como inválido.
+- Contadores explícitos: quadros, checksum inválido, tamanho inválido, longos demais e bytes descartados. Uma sincronia ou um fim partido entre leituras é preservado.
+- Limites:
+  - 4096 bytes por quadro, 10 perfis e 32 campos;
+  - campos u8, i8, u16, i16, u32, i32, f32, hex e texto, com escala, soma e unidade;
+  - os nomes são literais.
+- Configurações → "Quadros de protocolo":
+  - editor de perfis, com erros explicados;
+  - copiar JSON para a área de transferência;
+  - importar JSON: o perfil importado recebe um id novo e não substitui os existentes, e o excedente ao limite é contado.
+- Terminal → "Quadros": escolha do perfil, contadores, tabela dos últimos 200 quadros (horário, checksum, campos e HEX), pausa e limpeza. O botão "Editar perfis" leva à seção.
+- "Analisar dados": nova "Origem", que pode ser "Linhas de texto" ou um perfil. Os campos numéricos de quadros válidos viram séries `perfil.campo`, e o eixo X passa a contar quadros (`SerialAnalyzerBuffer.addSample`).
+- `scripts/send_test_frames.py`: envia quadros de exemplo para uma porta de teste explícita e recusa COM3. A cada 5 quadros, um sai corrompido; entre alguns quadros vai lixo; e cada quadro é dividido em duas escritas. `--profile` imprime o perfil em JSON, em UTF-8.
+- Os bytes originais continuam sendo a fonte: terminal, gravação e envio não mudam.
+- Correção feita durante a verificação: o `FramePanel` recebia a mesma `key` do analisador, irmão no mesmo nível, e isso deixava painéis duplicados ao trocar a origem. Agora cada painel tem uma chave própria.
+
+**Verificação:**
+- `node --test tests/*.test.mjs`: 297/297. `tests/serial-frames.test.mjs` cobre:
+  - padrões HEX e validação por modo;
+  - cabeçalho com tamanho e CRC-16/MODBUS em leituras partidas e em dois quadros numa leitura só;
+  - ressincronização depois de lixo e de CRC inválido;
+  - tamanho inválido, tamanho fixo byte a byte, fatiamento sem sincronia;
+  - delimitador partido, quadro marcado, quadro longo demais;
+  - campos além do quadro, nomes literais, f32 e importação sem confiar no formato.
+
+  `tests/serial-analyzer.test.mjs` cobre `addSample`.
+- `npx tsc --noEmit`, `npm run build` e `git diff --check`: sem erros.
+- Nativo, par com0com CNCA0⇄CNCB0:
+  - `send_test_frames.py --port CNCA0 --count 30` escreveu 30 quadros (6 corrompidos) e 12 bytes de lixo;
+  - um leitor pyserial em CNCB0 recebeu os 252 bytes em 31 leituras;
+  - o `FrameDecoder` com o perfil impresso pelo script recuperou os 24 quadros bons, contou 6 checksums inválidos e descartou 59 bytes (mais 1 guardado), com as temperaturas esperadas.
+
+  Esse teste valida o decodificador sobre bytes reais do driver, não a interface nativa.
+- Chromium com backend Tauri simulado, usando os mesmos 252 bytes em leituras de tamanhos variados:
+  - perfil importado em Configurações;
+  - painel com "Quadros 24 · Checksum inválido 6 · Descartados 59 B · Aguardando 1 B" e 24 linhas;
+  - plotter com 24 amostras da série `teste.temp`;
+  - abrir e fechar os painéis sem sobras.
+
+**Limites:**
+- Não há delimitação por pausa na linha: no Windows, com adaptador USB, ela não é confiável.
+- Nos modos com sincronia, um quadro com CRC errado não é exibido, só contado, porque pode ser desalinhamento.
+- A decodificação na ponte (dois sentidos) fica para outra entrega.
+- O perfil ativo do painel não é salvo.
+- Não houve teste no app Tauri nativo; abrir o app em CNCB0 com o script em CNCA0 fica com o usuário.
+
+## Contraste das áreas novas (2026-12-29)
+
+**Escopo:** linha do tempo e lista da ponte, painel "Quadros", controles novos do "Analisar dados" e a seção "Quadros de protocolo". Medido em Chromium com backend Tauri simulado, nas quatro combinações: claro e escuro, com e sem alto contraste.
+- Texto: WCAG 1.4.3, 4,5:1, calculado sobre as cores computadas e os fundos compostos. Placeholders incluídos; controles desativados, isentos.
+- Elementos gráficos: WCAG 1.4.11, 3:1.
+
+**Encontrado e corrigido:**
+- Paleta do plotter (entrega anterior): era a mesma nos dois temas. No claro, o laranja `#E69F00` dava 2,25:1 na linha e na legenda; no escuro, o azul `#0072B2` dava 3,9:1 na legenda.
+  - Agora há uma paleta por tema, derivada de Okabe-Ito, com 4,5:1 ou mais em cada cor.
+  - A legenda usa texto neutro; a cor fica no ícone.
+- Linha do tempo:
+  - as cores eram fixas no SVG e não seguiam o tema nem o alto contraste, e o vermelho de falha, transparente, dava 2,1–2,7:1;
+  - agora as cores são classes `fill-*`, que seguem o tema e as variáveis de alto contraste. A falha virou duas faixas sólidas, o laranja passou a `amber-700` no claro (4,8:1) e o intervalo selecionado ganhou contorno (`stroke-violet-*`).
+- Textos `slate-500` no escuro: a coluna "#" do painel "Quadros" (4,24:1) e o tamanho dos tipos fixos (3,75:1) passaram a `slate-600`/`slate-400`.
+- Placeholders no claro (2,54:1) nos campos novos: agora `placeholder:text-slate-500`/`slate-400`.
+- Uso da linha do tempo:
+  - em 100 ms, cada barra tinha cerca de 1 px de alvo e se deslocava a cada consulta;
+  - agora o clique e o ponteiro escolhem o intervalo com tráfego mais próximo, numa tolerância de cerca de 8 px (`nearestActiveBar`, com teste);
+  - os números do intervalo aparecem numa linha de texto abaixo da faixa, e o clique filtra o intervalo descrito, mesmo que a faixa tenha andado.
+
+**Resultado após as correções:** nenhuma falha de texto nas quatro combinações (136 textos por combinação). Elementos gráficos da linha do tempo de 4,6:1 a 14,6:1. `node --test` 298/298, `tsc` e `npm run build` sem erros.
+
+**Limites:**
+- Os placeholders com o mesmo padrão nas seções que já existiam (gatilhos, destaques, macros) não foram alterados.
+- As barras continuam acessíveis só pelo mouse; a lista de blocos é o caminho pelo teclado.
+- O fundo de destaque do intervalo sob o ponteiro (1,2–1,9:1) é só uma indicação de passagem; o estado selecionado é indicado pelo contorno e pela linha "Lista filtrada".
+- Não houve verificação no WebView2 do app nativo nem com leitor de tela.

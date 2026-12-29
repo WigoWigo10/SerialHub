@@ -134,9 +134,23 @@ SerialHub/
 ### Planned for v1.4 or later
 
 * [ ] Bluetooth LE writes, recording, and comparison with Serial and MQTT captures.
-* [ ] Live traffic timeline for the active Serial bridge.
-* [ ] Advanced Serial protocol analysis with configurable frames and decoding.
+* [x] Live traffic timeline for the active Serial bridge.
+* [x] Serial protocol analysis with configurable frames and decoding in the terminal and data plotter.
+* [ ] Frame decoding in the bridge traffic panel (both directions).
 * [ ] Native Linux desktop and USB validation.
+
+### Future integration: industrial interfaces and protocols
+
+RS-485/RS-422 adapters already appear as ordinary COM ports. These items add bus-oriented tools on top of them:
+
+* [ ] Modbus RTU/ASCII master in a dedicated "Modbus" page: read/write functions 01–06, 15 and 16, automatic CRC/LRC, response and exception checking, register table (int16, uint16, int32, float32 with byte/word order) and polling into the data plotter.
+* [ ] Modbus address scan (1–247) on the same page.
+* [ ] Modbus TCP on the same page.
+* [ ] RS-485 port options: echo suppression for half-duplex adapters, RTS direction control with configurable delays, and port presets such as 8E1/8N2.
+* [ ] Modbus RTU decoding in the bridge traffic panel (by expected length and CRC; frames that do not close are marked as uncertain).
+* [ ] CAN frames through serial slcan/Lawicel adapters.
+
+Not planned: DMX512, Profibus and IO-Link (they need timing or hardware a USB serial adapter does not provide), and electrical bus measurements.
 
 ---
 

@@ -77,5 +77,25 @@ test('CSV keeps empty cells and neutralises formula names', () => {
     { line: 2, at: 1000, fields: new Map([['b,c', -4]]) },
   ];
   assert.equal(samplesToCsv(samples, ['=cmd', 'b,c']),
-    "line,time,'=cmd,\"b,c\"\r\n1,1970-01-01T00:00:00.000Z,1,2\r\n2,1970-01-01T00:00:01.000Z,,-4\r\n");
+    "line,time,'=cmd,b_c\r\n1,1970-01-01T00:00:00.000Z,1,2\r\n2,1970-01-01T00:00:01.000Z,,-4\r\n");
+});
+
+test('CSV header cannot be split into a formula by separators in device names', () => {
+  const samples = [{ line: 1, at: 0, fields: new Map([['a;=1+1;b', 1], [' @x', 2], ['q"\n\t', 3]]) }];
+  const header = samplesToCsv(samples, ['a;=1+1;b', ' @x', 'q"\n\t']).split('\r\n')[0];
+  assert.equal(header, "line,time,a_=1+1_b,' @x,q___");
+  for (const cell of header.split(/[,;\t]/)) assert.doesNotMatch(cell, /^\s*[=+\-@]/);
+});
+
+test('samples that do not come from text lines are numbered in order', () => {
+  let clock = 0;
+  const stream = new SerialAnalyzerBuffer(300, () => ++clock);
+  stream.addSample(new Map([['sensor.temp', 23.5]]));
+  stream.addSample(new Map());
+  stream.addSample(new Map([['sensor.temp', 24]]));
+  assert.deepEqual(stream.snapshot().samples.map(sample => [sample.line, sample.at, [...sample.fields]]), [
+    [1, 1, [['sensor.temp', 23.5]]],
+    [3, 2, [['sensor.temp', 24]]],
+  ]);
+  assert.equal(stream.snapshot().lines, 3);
 });

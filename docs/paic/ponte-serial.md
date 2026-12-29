@@ -73,3 +73,34 @@ A linha do tempo da ponte ativa fica para a próxima etapa. O ensaio de bancada 
 **Pendente:** repetir o ensaio na interface Tauri com o programa observado aberto na COM26 antes de iniciar a Interceptação.
 
 **Portas virtuais na barra lateral do Monitor Serial:** as pontas com0com apareciam em "Outros Dispositivos", recolhido por padrão, porque o núcleo as lista como tipo desconhecido. A barra lateral agora consulta `virtual_serial_ports` sempre que a lista de portas muda e mostra a seção recolhível **Pares virtuais** (aberta por padrão), com cada porta como "com0com · par 1 (A) ⇄ COM26". Só saem de "Outros Dispositivos" as portas confirmadas pelo ID do dispositivo; tipo desconhecido sem essa evidência continua lá, e o objeto da porta não é alterado. A varredura de portas (`scanPorts`) não mudou, preservando o teste de ordem das respostas. Verificação: `node --test tests/*.test.mjs` 253/253, com novo teste de separação e apresentação; Chromium com IPC simulado reproduzindo a lista desta máquina (4 portas em Pares virtuais, 7 em Outros, recolher com `aria-expanded`/`inert`).
+
+## Linha do tempo do tráfego (2026-12-28)
+
+**Problema:** o painel "Tráfego capturado" mostrava só uma lista com os últimos blocos (96 no backend, 48 na tela). Com tráfego intenso a lista era sobrescrita, e não dava para ver rajadas, pausas ou o tempo de resposta entre os lados.
+
+**Solução:**
+- Backend (`src-tauri/src/serial_bridge.rs`): uma contagem por intervalo de 100 ms, nos dois sentidos, com bytes, bytes encaminhados, blocos, envios parciais, envios travados e a marca de falha.
+  - Cobre o minuto que termina no intervalo mais recente, até 600 intervalos, e guarda só intervalos com tráfego.
+  - Conta todo bloco lido, inclusive os que depois saem da lista. Funciona em Escuta, Ponte e Interceptação.
+  - Se o relógio voltar, o bloco é contado no intervalo mais recente, sem desordenar a série.
+- Contrato: `spy_traffic` ganhou os campos `timeline` (intervalos `{start_ms, sides[2], fault}`, do mais antigo ao mais novo) e `bucket_ms`. Os campos existentes continuam iguais. A gravação JSON Lines não mudou.
+- Interface (`BridgeTimeline.tsx` e `src/lib/bridgeTimeline.ts`):
+  - duas faixas, A → B e B → A, com bytes por intervalo de 100 ms ou agrupados por 1 s;
+  - laranja para envio parcial ou travado, vermelho para falha;
+  - detalhes ao passar o mouse; clicar filtra a lista para o intervalo e avisa quando os blocos já saíram dela;
+  - pausa junto com a lista.
+- Lista: cada bloco mostra "+N ms" desde o anterior. Quando o lado muda, mostra "X respondeu em N ms". Depois de um salto na sequência (blocos sobrescritos), o intervalo não é exibido.
+
+**Verificação:**
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml`: 85 passaram, 7 ignorados. Os testes novos cobrem a contagem por intervalo, os blocos sobrescritos ainda contados, o limite de um minuto, o relógio que volta e a falha marcada uma vez.
+- Teste nativo ignorado com o par com0com CNCA0⇄CNCB0, apenas em escuta: `SERIALHUB_TIMELINE_PAIR=CNCA0,CNCB0 cargo test --locked --manifest-path src-tauri/Cargo.toml -- --ignored native_com0com_timeline`. Cinco rajadas de 40 bytes, a cada 250 ms, ficaram em cinco intervalos distintos, com os 200 bytes contados.
+- `node --test tests/*.test.mjs`: 287/287. `tests/bridge-timeline.test.mjs` cobre o agrupamento, os limites do minuto, o tempo de resposta e o salto de sequência.
+- `npx tsc --noEmit`, `npm run build` e `git diff --check`: sem erros.
+- Chromium com backend Tauri simulado: as faixas, o filtro por intervalo (3 blocos), "respondeu em 12 ms", "+3 ms" e o agrupamento em 60 barras de 1 s funcionaram.
+
+**Limites:**
+- Os horários são os de entrega da leitura pelo sistema: aproximados, não medem o silêncio entre quadros no fio.
+- As barras só respondem ao mouse; a lista continua acessível pelo teclado.
+- A linha do tempo não vai para a gravação.
+- A ponte completa (dois pares) não foi testada nesta entrega. O teste nativo usou uma direção em escuta no par autorizado.
+- Não houve teste no app Tauri nativo.
